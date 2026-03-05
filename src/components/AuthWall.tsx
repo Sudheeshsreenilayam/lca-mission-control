@@ -82,9 +82,9 @@ export function AuthWall({ children, session, isWhitelisted }: { children: React
                             <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center shadow-lg shadow-indigo-500/20 mb-4">
                                 <Rocket className="w-6 h-6 text-white" />
                             </div>
-                            <h1 className="text-2xl font-semibold tracking-tight text-white mb-1">Mission Control</h1>
+                            <h1 className="text-2xl font-semibold tracking-tight text-white mb-1">H-1B Job Finder</h1>
                             <p className="text-sm text-neutral-400 text-center">
-                                The International Scholar's Career Engine
+                                Find H-1B sponsoring employers using real LCA data
                             </p>
                         </motion.div>
 
@@ -129,7 +129,7 @@ export function AuthWall({ children, session, isWhitelisted }: { children: React
 
                         <motion.div variants={itemVariants} className="mt-8 pt-6 border-t border-white/10">
                             <div className="text-sm text-neutral-400 text-center">
-                                {isLogin ? "No clearance code? " : "Already verified? "}
+                                {isLogin ? "Don't have an account? " : "Already have an account? "}
                                 <button
                                     onClick={() => { setIsLogin(!isLogin); setError(null); setMessage(null); }}
                                     className="text-white hover:text-indigo-300 font-medium transition-colors"
@@ -139,7 +139,7 @@ export function AuthWall({ children, session, isWhitelisted }: { children: React
                             </div>
                             {!isLogin && (
                                 <p className="text-[11px] text-neutral-500 text-center mt-4 leading-relaxed">
-                                    System access is strictly monitored. F-1 scholars require manual verification by mission control before dashboard telemetry is activated.
+                                    Access requires admin approval. Once you register, an admin will review your account and grant access.
                                 </p>
                             )}
                         </motion.div>

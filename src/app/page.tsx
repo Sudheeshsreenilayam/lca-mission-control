@@ -26,14 +26,14 @@ export default async function Home() {
                             <Radar className="w-6 h-6 text-white" />
                         </div>
                         <div>
-                            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white mb-1">Command Center</h1>
+                            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white mb-1">H-1B Job Finder</h1>
                             <div className="flex items-center gap-2">
                                 <span className="relative flex h-2 w-2">
                                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                                 </span>
-                                <p className="text-xs font-mono text-neutral-400 tracking-wider uppercase">
-                                    {session?.user?.email ? `Admin • ${session.user.email}` : 'The International Scholar\'s Career Engine'}
+                                <p className="text-xs text-neutral-400">
+                                    {session?.user?.email ? `Admin • ${session.user.email}` : 'Helping international students find H-1B sponsoring employers'}
                                 </p>
                             </div>
                         </div>
@@ -46,7 +46,7 @@ export default async function Home() {
                             await supabase.auth.signOut();
                         }}>
                             <button type="submit" className="px-4 py-2 rounded-xl text-sm font-medium text-neutral-400 hover:bg-white/5 hover:text-white transition-all border border-transparent hover:border-white/10">
-                                Terminate Link
+                                Sign Out
                             </button>
                         </form>
                     )}

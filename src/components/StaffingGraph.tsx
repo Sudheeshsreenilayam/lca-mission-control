@@ -91,11 +91,11 @@ export function StaffingGraph({ searchTerm }: StaffingGraphProps) {
                 </div>
                 <div className="flex-1">
                     <h3 className="font-medium text-neutral-200 flex items-center gap-3">
-                        Staffing-to-Direct Relationship Graph
+                        Who's Hiring at "{searchTerm}"?
                         {loading && <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />}
                     </h3>
                     <p className="text-xs text-neutral-500">
-                        {loading ? 'Scanning matrix for vendor insights...' : `Top vendors identifying as placing professionals at or near "${searchTerm}"`}
+                        {loading ? 'Looking up staffing agencies placing candidates here...' : `Staffing agencies that have placed workers at "${searchTerm}" (based on LCA records)`}
                     </p>
                 </div>
             </div>

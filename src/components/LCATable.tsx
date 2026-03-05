@@ -196,19 +196,19 @@ export function LCATable() {
 
     const getScorecardBadge = (count: number = 0) => {
         if (count > 500) {
-            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Volume Sponsor ({count.toLocaleString()})</span>;
+            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">High-Volume Sponsor ({count.toLocaleString()} LCAs)</span>;
         }
         if (count > 50) {
-            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">Active Sponsor ({count.toLocaleString()})</span>;
+            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">Active Sponsor ({count.toLocaleString()} LCAs)</span>;
         }
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-neutral-500/10 text-neutral-400 border border-white/10">Rare Sponsor ({count.toLocaleString()})</span>;
+        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-neutral-500/10 text-neutral-400 border border-white/10">Small Sponsor ({count.toLocaleString()} LCAs)</span>;
     };
 
     const getCapExemptBadge = (isCapExempt: boolean | undefined) => {
         if (!isCapExempt) return null;
         return (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-green-500/10 text-green-400 border border-green-500/20">
-                <Landmark className="w-3 h-3" /> Green Channel (Cap-Exempt)
+                <Landmark className="w-3 h-3" /> No Lottery Required ✓
             </span>
         );
     };
@@ -235,7 +235,7 @@ export function LCATable() {
 
         return (
             <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border ${color}`}>
-                <Dices className="w-3 h-3" /> L{level} Odds: {prob}
+                <Dices className="w-3 h-3" /> Lottery Odds: {prob}
             </span>
         );
     };
