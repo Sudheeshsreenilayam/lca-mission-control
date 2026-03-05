@@ -1,0 +1,20 @@
+0: Line by line
+1: Fiscal Year
+2: Employer (Petitioner) Name
+3: Tax ID
+4: Industry (NAICS) Code
+5: Petitioner City
+6: Petitioner State
+7: Petitioner Zip Code
+8: New Employment Approval
+9: New Employment Denial
+10: Continuation Approval
+11: Continuation Denial
+12: Change with Same Employer Approval
+13: Change with Same Employer Denial
+14: New Concurrent Approval
+15: New Concurrent Denial
+16: Change of Employer Approval
+17: Change of Employer Denial
+18: Amended Approval
+19: Amended Denial

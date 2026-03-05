@@ -1,38 +1,43 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { differenceInDays, addDays, format, isValid, parseISO } from 'date-fns';
-import { Briefcase, ChevronRight, Calendar, AlertTriangle } from 'lucide-react';
+import { differenceInDays, addDays, format, isValid } from 'date-fns';
+import { Briefcase, ChevronRight, Calendar, AlertTriangle, GraduationCap, Bell, Shield } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 
 export function OPTClock() {
     const [isOpen, setIsOpen] = useState(false);
-    // Default to today just to show *some* calculation if empty
     const [eadStart, setEadStart] = useState<string>('');
     const [daysUnemployed, setDaysUnemployed] = useState<number>(0);
+    const [isSTEM, setIsSTEM] = useState<boolean>(false);
     const [daysLeft, setDaysLeft] = useState<number | null>(null);
     const [stemDeadline, setStemDeadline] = useState<string | null>(null);
-
-    const TOTAL_OPT_DAYS = 365;
-    const MAX_UNEMPLOYMENT = 90;
+    const [gracePeriodEnd, setGracePeriodEnd] = useState<string | null>(null);
+    const [marchAlert, setMarchAlert] = useState<string | null>(null);
+    const [unemploymentLimit, setUnemploymentLimit] = useState(90);
 
     useEffect(() => {
-        // Load saved dates from localStorage
         const savedStart = localStorage.getItem('opt_ead_start');
         const savedUnemployed = localStorage.getItem('opt_days_unemployed');
+        const savedIsSTEM = localStorage.getItem('opt_is_stem');
 
         if (savedStart) setEadStart(savedStart);
         if (savedUnemployed) setDaysUnemployed(parseInt(savedUnemployed, 10));
+        if (savedIsSTEM) setIsSTEM(savedIsSTEM === 'true');
     }, []);
 
     useEffect(() => {
+        // STEM-OPT: 150-day unemployment limit. Standard OPT: 90-day limit.
+        const maxUnemployment = isSTEM ? 150 : 90;
+        setUnemploymentLimit(maxUnemployment);
+
         if (eadStart) {
             const startDate = new Date(eadStart);
             if (isValid(startDate)) {
-                // Calculate OPT End Date (1 year from start)
+                const TOTAL_OPT_DAYS = 365;
                 const endDate = addDays(startDate, TOTAL_OPT_DAYS);
                 const today = new Date();
 
@@ -40,10 +45,9 @@ export function OPTClock() {
                 const remainingToExpiry = differenceInDays(endDate, today);
 
                 // Days of unemployment left
-                const unemploymentRemaining = MAX_UNEMPLOYMENT - (daysUnemployed || 0);
+                const unemploymentRemaining = maxUnemployment - (daysUnemployed || 0);
 
                 // Which is the most pressing deadline?
-                // If they are running out of unemployment days faster than the expiry date
                 if (unemploymentRemaining < remainingToExpiry && unemploymentRemaining > 0) {
                     setDaysLeft(unemploymentRemaining);
                 } else {
@@ -54,18 +58,39 @@ export function OPTClock() {
                 const stemWindowOpens = addDays(endDate, -90);
                 setStemDeadline(format(stemWindowOpens, 'MMM d, yyyy'));
 
+                // 60-Day Grace Period after OPT expires
+                const graceEnd = addDays(endDate, 60);
+                setGracePeriodEnd(format(graceEnd, 'MMM d, yyyy'));
+
+                // March H-1B Registration Window Alert
+                const currentYear = today.getFullYear();
+                const marchStart = new Date(currentYear, 2, 1); // March 1
+                const marchEnd = new Date(currentYear, 2, 31); // March 31
+                const daysToMarch = differenceInDays(marchStart, today);
+
+                if (today >= marchStart && today <= marchEnd) {
+                    setMarchAlert('🔴 Registration window is OPEN NOW!');
+                } else if (daysToMarch > 0 && daysToMarch <= 60) {
+                    setMarchAlert(`⚠️ H-1B Registration in ${daysToMarch} days`);
+                } else {
+                    setMarchAlert(null);
+                }
+
                 // Save to localStorage
                 localStorage.setItem('opt_ead_start', eadStart);
                 localStorage.setItem('opt_days_unemployed', daysUnemployed.toString());
+                localStorage.setItem('opt_is_stem', isSTEM.toString());
             } else {
                 setDaysLeft(null);
                 setStemDeadline(null);
+                setGracePeriodEnd(null);
             }
         } else {
             setDaysLeft(null);
             setStemDeadline(null);
+            setGracePeriodEnd(null);
         }
-    }, [eadStart, daysUnemployed]);
+    }, [eadStart, daysUnemployed, isSTEM]);
 
     const isCritical = daysLeft !== null && daysLeft <= 30;
 
@@ -81,7 +106,12 @@ export function OPTClock() {
                             <div className={`p-2 rounded-lg border ${isCritical ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400'}`}>
                                 {isCritical ? <AlertTriangle className="w-4 h-4" /> : <Briefcase className="w-4 h-4" />}
                             </div>
-                            <h3 className="font-medium text-neutral-200">OPT Tracker</h3>
+                            <h3 className="font-medium text-neutral-200">OPT Survival Bar</h3>
+                            {isSTEM && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                                    <GraduationCap className="w-3 h-3" /> STEM
+                                </span>
+                            )}
                         </div>
                         <div className="text-3xl font-light text-white tracking-tight">
                             {daysLeft !== null ? (
@@ -92,16 +122,47 @@ export function OPTClock() {
                                 <span className="text-lg text-neutral-500 font-mono tracking-widest border border-white/10 px-3 py-1 rounded-md bg-black/20">NOT CONFIGURED</span>
                             )}
                         </div>
+
+                        {/* Unemployment Progress Bar */}
+                        {daysLeft !== null && (
+                            <div className="mt-3">
+                                <div className="flex justify-between text-[10px] text-neutral-500 font-mono mb-1">
+                                    <span>{daysUnemployed} / {unemploymentLimit} unemployment days used</span>
+                                    <span>{unemploymentLimit - daysUnemployed} remaining</span>
+                                </div>
+                                <div className="w-full bg-white/5 rounded-full h-1.5 overflow-hidden">
+                                    <div
+                                        className={`h-full rounded-full transition-all ${(daysUnemployed / unemploymentLimit) > 0.75 ? 'bg-red-500' : (daysUnemployed / unemploymentLimit) > 0.5 ? 'bg-amber-500' : 'bg-indigo-500'}`}
+                                        style={{ width: `${Math.min((daysUnemployed / unemploymentLimit) * 100, 100)}%` }}
+                                    ></div>
+                                </div>
+                            </div>
+                        )}
                     </div>
-                    {stemDeadline ? (
-                        <p className="text-[10px] text-emerald-400/80 mt-4 flex items-center gap-1 uppercase tracking-widest font-mono">
-                            STEM Window: {stemDeadline}
-                        </p>
-                    ) : (
-                        <p className="text-xs text-neutral-500 mt-4 flex items-center gap-1 group-hover:text-indigo-300 transition-colors">
-                            Click to configure parameters <ChevronRight className="w-3 h-3" />
-                        </p>
-                    )}
+
+                    {/* Deadlines Row */}
+                    <div className="space-y-1.5 mt-4">
+                        {marchAlert && (
+                            <p className="text-[10px] text-amber-400/90 flex items-center gap-1 uppercase tracking-widest font-mono">
+                                <Bell className="w-3 h-3" /> {marchAlert}
+                            </p>
+                        )}
+                        {stemDeadline && (
+                            <p className="text-[10px] text-emerald-400/80 flex items-center gap-1 uppercase tracking-widest font-mono">
+                                STEM Window: {stemDeadline}
+                            </p>
+                        )}
+                        {gracePeriodEnd && (
+                            <p className="text-[10px] text-blue-400/80 flex items-center gap-1 uppercase tracking-widest font-mono">
+                                <Shield className="w-3 h-3" /> Grace Period Ends: {gracePeriodEnd}
+                            </p>
+                        )}
+                        {!stemDeadline && (
+                            <p className="text-xs text-neutral-500 flex items-center gap-1 group-hover:text-indigo-300 transition-colors">
+                                Click to configure parameters <ChevronRight className="w-3 h-3" />
+                            </p>
+                        )}
+                    </div>
                 </>
             ) : (
                 // Open Configuration View
@@ -133,12 +194,28 @@ export function OPTClock() {
                         <Input
                             type="number"
                             min="0"
-                            max="90"
+                            max={unemploymentLimit}
                             value={daysUnemployed}
                             onChange={(e) => setDaysUnemployed(parseInt(e.target.value) || 0)}
                             className="bg-black/40 border-white/10 text-white h-8 text-xs rounded-lg font-mono"
                         />
                     </div>
+
+                    {/* STEM Toggle */}
+                    <div className="flex items-center justify-between">
+                        <Label className="text-xs text-neutral-400 flex items-center gap-2">
+                            <GraduationCap className="w-3.5 h-3.5" /> STEM Degree?
+                        </Label>
+                        <button
+                            onClick={(e) => { e.stopPropagation(); setIsSTEM(!isSTEM); }}
+                            className={`relative w-10 h-5 rounded-full transition-colors ${isSTEM ? 'bg-cyan-600' : 'bg-neutral-700'}`}
+                        >
+                            <div className={`w-4 h-4 bg-white rounded-full absolute top-0.5 transition-transform ${isSTEM ? 'translate-x-5' : 'translate-x-0.5'}`}></div>
+                        </button>
+                    </div>
+                    <p className="text-[10px] text-neutral-600 -mt-2">
+                        {isSTEM ? 'STEM: 150-day unemployment limit + 24-month extension' : 'Standard: 90-day unemployment limit'}
+                    </p>
 
                     <Button
                         className="w-full bg-indigo-600 hover:bg-indigo-500 text-white h-8 mt-2 text-xs"
@@ -149,7 +226,7 @@ export function OPTClock() {
 
                     <div className="flex-1"></div>
                     <p className="text-[10px] text-neutral-500 leading-tight">
-                        Calculates remaining days using the standard 90-day unemployment limit against your 1-year timeline.
+                        Tracks the unemployment limit against your OPT timeline with STEM extension awareness, March registration alerts, and 60-day grace period calculus.
                     </p>
                 </motion.div>
             )}

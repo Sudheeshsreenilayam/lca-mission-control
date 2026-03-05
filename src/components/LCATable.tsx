@@ -4,7 +4,10 @@ import { useState, useEffect } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Loader2, Search, Send, BookmarkPlus, ExternalLink } from 'lucide-react';
+import { Loader2, Search, Send, BookmarkPlus, ExternalLink, ShieldCheck, Landmark, Dices, Building2 } from 'lucide-react';
+
+// Helper to normalise strings (trim & uppercase) for reliable matching
+const normalize = (s: string) => s.trim().toUpperCase();
 import { format } from 'date-fns';
 
 type LCARecord = {
@@ -21,7 +24,12 @@ type LCARecord = {
     decision_date: string;
     poc_email: string;
     poc_phone_number: string;
-    employer_lca_count?: number; // Added for Sponsor Scorecard
+    employer_lca_count?: number;
+    // Supplemental fields (enriched after fetch)
+    is_cap_exempt?: boolean;
+    total_h1b_approvals?: number;
+    vendor_placement_count?: number;
+    vendor_placement_client?: string;
 };
 
 export function LCATable() {
@@ -42,8 +50,64 @@ export function LCATable() {
 
     const VISA_CLASSES = ["H-1B", "E-3 Australian", "H-1B1 Singapore", "H-1B1 Chile"];
 
+    // Enrich records with employer_metadata (Cap-Exempt) and vendor insight
+    const enrichRecords = async (records: LCARecord[]): Promise<LCARecord[]> => {
+        const uniqueEmployers = [...new Set(records.map(r => r.employer_name))];
+
+        // 1. Fetch Cap-Exempt status from employer_metadata
+        const { data: metaData } = await supabase
+            .from('employer_metadata')
+            .select('employer_name, is_cap_exempt, total_h1b_approvals')
+            .in('employer_name', uniqueEmployers.map(normalize));
+
+        const metaMap = new Map<string, { is_cap_exempt: boolean; total_h1b_approvals: number }>();
+        metaData?.forEach(m => metaMap.set(normalize(m.employer_name), m));
+
+        // 2. Sponsor Scorecard: LCA filing counts
+        const countsByEmployer: Record<string, number> = {};
+        await Promise.all(uniqueEmployers.map(async (empName) => {
+            const { count } = await supabase
+                .from('lca_records')
+                .select('*', { count: 'exact', head: true })
+                .eq('employer_name', empName);
+            countsByEmployer[empName] = count || 0;
+        }));
+
+        // 3. Vendor Placement Insight: for employers with end_clients, check placement volume
+        const vendorPairs = records
+            .filter(r => r.end_client_name && r.employer_name !== r.end_client_name)
+            .map(r => ({ employer: r.employer_name, client: r.end_client_name! }));
+
+        const uniquePairs = [...new Map(vendorPairs.map(p => [`${p.employer}|${p.client}`, p])).values()];
+
+        const vendorInsights: Record<string, { count: number; client: string }> = {};
+        await Promise.all(uniquePairs.map(async (pair) => {
+            const { count } = await supabase
+                .from('lca_records')
+                .select('*', { count: 'exact', head: true })
+                .eq('employer_name', pair.employer)
+                .eq('end_client_name', pair.client);
+            if ((count || 0) > 1) {
+                vendorInsights[pair.employer] = { count: count || 0, client: pair.client };
+            }
+        }));
+
+        // Merge all enrichments
+        return records.map(record => {
+            const meta = metaMap.get(normalize(record.employer_name));
+            const vendor = vendorInsights[record.employer_name];
+            return {
+                ...record,
+                employer_lca_count: countsByEmployer[record.employer_name],
+                is_cap_exempt: meta?.is_cap_exempt || false,
+                total_h1b_approvals: meta?.total_h1b_approvals || 0,
+                vendor_placement_count: vendor?.count,
+                vendor_placement_client: vendor?.client,
+            };
+        });
+    };
+
     useEffect(() => {
-        // Initial fetch of recent approved LCAs
         const fetchInitialLogs = async () => {
             setLoading(true);
             let query = supabase
@@ -59,15 +123,16 @@ export function LCATable() {
                 .limit(50);
 
             if (!error && records) {
-                setData(records);
+                const enriched = await enrichRecords(records);
+                setData(enriched);
             }
             setLoading(false);
         };
 
         fetchInitialLogs();
-    }, []); // Run once on mount
+    }, []);
 
-    // Debounced Search
+    // Debounced Search with enrichment
     useEffect(() => {
         const handler = setTimeout(async () => {
             setLoading(true);
@@ -89,30 +154,11 @@ export function LCATable() {
                 .limit(50);
 
             if (!error && searchResults) {
-                // H1-B Sponsor Scorecard: Calculate volume for each employer in results
-                const uniqueEmployers = [...new Set(searchResults.map(r => r.employer_name))];
-
-                const countsByEmployer: Record<string, number> = {};
-
-                // Fetch counts in parallel for the unique employers
-                await Promise.all(uniqueEmployers.map(async (empName) => {
-                    const { count } = await supabase
-                        .from('lca_records')
-                        .select('*', { count: 'exact', head: true })
-                        .eq('employer_name', empName);
-                    countsByEmployer[empName] = count || 0;
-                }));
-
-                // Append counts
-                const enrichedResults = searchResults.map(record => ({
-                    ...record,
-                    employer_lca_count: countsByEmployer[record.employer_name]
-                }));
-
-                setData(enrichedResults);
+                const enriched = await enrichRecords(searchResults);
+                setData(enriched);
             }
             setLoading(false);
-        }, 500); // 500ms debounce
+        }, 500);
 
         return () => clearTimeout(handler);
     }, [searchTerm, selectedState, selectedVisa]);
@@ -131,7 +177,6 @@ export function LCATable() {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.user) return;
 
-        // Optimistic UI could be added here, but simple insert for now
         const { error } = await supabase
             .from('saved_leads')
             .insert([{
@@ -140,22 +185,67 @@ export function LCATable() {
             }]);
 
         if (!error) {
-            // Optional: Show a toast notification here
             console.log("Lead saved successfully");
-            // You might want to update local state to show it's saved (e.g., change bookmark icon)
         } else {
             console.error("Error saving lead:", error);
         }
     };
 
+    // --- Badge Renderers ---
+
     const getScorecardBadge = (count: number = 0) => {
         if (count > 500) {
-            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mt-2">Volume Sponsor ({count.toLocaleString()})</span>;
+            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Volume Sponsor ({count.toLocaleString()})</span>;
         }
         if (count > 50) {
-            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20 mt-2">Active Sponsor ({count.toLocaleString()})</span>;
+            return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">Active Sponsor ({count.toLocaleString()})</span>;
         }
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-neutral-500/10 text-neutral-400 border border-white/10 mt-2">Rare Sponsor ({count.toLocaleString()})</span>;
+        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-neutral-500/10 text-neutral-400 border border-white/10">Rare Sponsor ({count.toLocaleString()})</span>;
+    };
+
+    const getCapExemptBadge = (isCapExempt: boolean | undefined) => {
+        if (!isCapExempt) return null;
+        return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-green-500/10 text-green-400 border border-green-500/20">
+                <Landmark className="w-3 h-3" /> Green Channel (Cap-Exempt)
+            </span>
+        );
+    };
+
+    const getLotteryOddsBadge = (wage: number) => {
+        // FY2027 wage-weighted lottery: approximate tiers from prevailing wage
+        // Level 1: < $55k (17th percentile) → ~15.29%
+        // Level 2: $55k-$80k (34th-50th) → ~30.58%
+        // Level 3: $80k-$110k (51st-67th) → ~45.87%
+        // Level 4: > $110k (68th+) → ~61.16%
+        let level: number;
+        let prob: string;
+        let color: string;
+
+        if (wage >= 110000) {
+            level = 4; prob = '61.16%'; color = 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20';
+        } else if (wage >= 80000) {
+            level = 3; prob = '45.87%'; color = 'text-blue-400 bg-blue-500/10 border-blue-500/20';
+        } else if (wage >= 55000) {
+            level = 2; prob = '30.58%'; color = 'text-amber-400 bg-amber-500/10 border-amber-500/20';
+        } else {
+            level = 1; prob = '15.29%'; color = 'text-red-400 bg-red-500/10 border-red-500/20';
+        }
+
+        return (
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border ${color}`}>
+                <Dices className="w-3 h-3" /> L{level} Odds: {prob}
+            </span>
+        );
+    };
+
+    const getVendorPlacementBadge = (record: LCARecord) => {
+        if (!record.vendor_placement_count || !record.vendor_placement_client) return null;
+        return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                <Building2 className="w-3 h-3" /> {record.vendor_placement_count} placements at {record.vendor_placement_client}
+            </span>
+        );
     };
 
     return (
@@ -211,7 +301,7 @@ export function LCATable() {
                         <tr>
                             <th className="px-6 py-4 font-medium tracking-wider">Role & Location</th>
                             <th className="px-6 py-4 font-medium tracking-wider">Employer & Client</th>
-                            <th className="px-6 py-4 font-medium tracking-wider">Wage Data</th>
+                            <th className="px-6 py-4 font-medium tracking-wider">Wage & Odds</th>
                             <th className="px-6 py-4 font-medium tracking-wider text-right">Actions</th>
                         </tr>
                     </thead>
@@ -231,6 +321,7 @@ export function LCATable() {
                                         {record.worksite_city}, {record.worksite_state}
                                         • {format(new Date(record.decision_date || Date.now()), 'MMM d, yyyy')}
                                     </div>
+                                    <div className="text-neutral-600 text-[10px] font-mono mt-1">{record.visa_class}</div>
                                 </td>
                                 <td className="px-6 py-4 align-top">
                                     <div className="font-medium text-neutral-300 flex items-center gap-2 group">
@@ -250,15 +341,20 @@ export function LCATable() {
                                             ↳ Client: {record.end_client_name}
                                         </div>
                                     )}
-                                    {searchTerm && record.employer_lca_count !== undefined && getScorecardBadge(record.employer_lca_count)}
+                                    <div className="flex flex-wrap gap-1.5 mt-2">
+                                        {record.employer_lca_count !== undefined && getScorecardBadge(record.employer_lca_count)}
+                                        {getCapExemptBadge(record.is_cap_exempt)}
+                                        {getVendorPlacementBadge(record)}
+                                    </div>
                                 </td>
                                 <td className="px-6 py-4 align-top">
                                     <div className="text-white font-mono text-xs mb-1">
                                         ${record.wage_rate_of_pay_from?.toLocaleString()}
                                     </div>
-                                    <div className="text-neutral-500 text-[10px] uppercase font-mono tracking-widest">
+                                    <div className="text-neutral-500 text-[10px] uppercase font-mono tracking-widest mb-2">
                                         Prevailing: ${record.prevailing_wage?.toLocaleString()}
                                     </div>
+                                    {record.prevailing_wage && getLotteryOddsBadge(record.prevailing_wage)}
                                 </td>
                                 <td className="px-6 py-4 align-top text-right space-x-2">
                                     <Button

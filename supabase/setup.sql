@@ -87,3 +87,29 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
+
+-- Create employer_metadata table (H-1B Data Hub cross-reference)
+CREATE TABLE employer_metadata (
+  employer_name TEXT PRIMARY KEY,
+  naics_sector TEXT,
+  total_h1b_approvals INTEGER DEFAULT 0,
+  is_cap_exempt BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- Enable RLS for employer_metadata
+ALTER TABLE employer_metadata ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Whitelisted users can view employer metadata."
+  ON employer_metadata FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM user_profiles
+      WHERE user_profiles.id = auth.uid()
+      AND user_profiles.is_whitelisted = TRUE
+    )
+  );
+
+-- Allow service role to insert employer metadata
+CREATE POLICY "Service role can insert employer metadata."
+  ON employer_metadata FOR INSERT
+  WITH CHECK (true);
