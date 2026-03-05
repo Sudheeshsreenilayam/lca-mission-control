@@ -1,69 +1,95 @@
-# LCA Mission Control - Feature Documentation & Architecture State
+# LCA Mission Control — Feature Documentation & Architecture State
 
 ## 1. Project Overview
-"LCA Mission Control" is a focused, high-speed telemetry dashboard designed explicitly for international students (F-1 visa holders on OPT/STEM-OPT). It solves the "black box" problem of ATS (Applicant Tracking Systems) by surfacing Department of Labor Labor Condition Application (LCA) data. Instead of blindly applying on job boards, candidates use this tool to find hiring managers and recruiters who have explicitly sponsored their target role, in their target city, in the recent past.
+This tool (live at **opt-engine.vercel.app**) is built for F-1 visa holders on OPT/STEM-OPT. It solves the "ATS black box" problem by surfacing Department of Labor Labor Condition Application (LCA) data. Instead of blindly applying through job boards, students find hiring managers who have explicitly sponsored their target role recently — and contact them directly using the DOL-verified Point of Contact email and phone.
+
+**Key differentiator:** No competitor (h1bgrader.com, myvisajobs.com, etc.) surfaces POC contact details, the staffing agency placement map, or per-job lottery odds. This is an active job search weapon, not a passive employer lookup.
+
+---
 
 ## 2. Technical Stack
-- **Frontend Layer:** Next.js 15 (App Router), React, Tailwind CSS, shadcn/ui, Framer Motion (for polished, premium "Mission Control" animations).
-- **Backend & Database:** Supabase (PostgreSQL).
-- **Security:** Supabase Auth with Row Level Security (RLS) and manual Admin whitelisting.
-- **Data Source:** Department of Labor LCA Disclosure Data (FY2022 - FY2025).
+- **Frontend:** Next.js 15 (App Router), React, Tailwind CSS, shadcn/ui, Framer Motion.
+- **Backend & Database:** Supabase (PostgreSQL with Row Level Security).
+- **Auth:** Supabase Auth (optional — app is publicly accessible without login).
+- **Deployment:** Vercel (auto-deploys from GitHub `main` branch).
+- **Data Source:** Department of Labor LCA Disclosure Data (FY2022–FY2025).
 
 ---
 
 ## 3. Core Modules & Feature Breakdown
 
-### A. The Data Engine & Telemetry
-At the core of the application is a massive database of LCA records. 
-- **Server-Side Ingestion:** Data is parsed from compressed CSVs (`.csv.gz`) provided by the IT Contractors Union repository and seeded into Supabase.
-- **Entity Normalization:** The system distinguishes between the direct sponsoring `employer_name` and the `secondary_entity_business_name` (the End Client), allowing users to see exactly where the contractor is actually placed (e.g., Employed by "TechSolutions", working at "Apple").
+### A. The Data Engine
+- **Server-Side Ingestion:** Data is parsed from compressed CSVs (`.csv.gz`) from the IT Contractors Union repository and seeded into Supabase.
+- **Entity Normalization:** Distinguishes between `employer_name` (sponsoring entity) and `secondary_entity_business_name` (end client where worker is placed), exposing the staffing agency → end company relationship.
 
-### B. Authentication & Access Control (The "AuthWall")
-Designed as a private tool, it features aggressive gating mechanisms.
-- **Whitelisted Access:** Even if a user signs up via Supabase Auth, they are presented with an `AuthWall` blocking access to the telemetry data until a database Administrator toggles their `is_whitelisted` boolean to `TRUE`.
-- **Row Level Security (RLS):** Policies ensure that users can only view standard LCA records if whitelisted, and can only `INSERT`, `SELECT`, `UPDATE`, or `DELETE` their own saved CRM leads based on their `auth.uid()`.
+### B. Access Control
+- **Public by default:** Anyone with the URL can browse and search LCA data without logging in. Supabase RLS allows `SELECT` on `lca_records` and `employer_metadata` for unauthenticated users.
+- **Admin sign-in available:** Admins log in for privileged operations (Saved Leads CRM). Auth flow uses plain English — "Sign In", "Create Account", "Request Access", "Sign Out".
 
-### C. Direct-to-Manager Search Engine (`LCATable`)
-The primary interface for executing data lookups.
-- **Real-Time Debounced Search:** Performs `ILIKE` pattern matching across `job_title`, `employer_name`, and `end_client_name` simultaneously.
-- **Advanced Filtering:** Users can restrict queries by standard U.S. states (`worksite_state`) and Visa Classes (e.g., H-1B, E-3 Australian, H-1B1).
-- **Priority Sorting:** Queries automatically force a descending sort by `decision_date`, guaranteeing the absolute most recent, certified LCAs surface first.
+### C. Job Search Table (`LCATable`)
+- **Debounced search:** `ILIKE` pattern match across `job_title`, `employer_name`, and `end_client_name` with a 500ms debounce.
+- **Filters:** U.S. state (`worksite_state`) and Visa Class (H-1B, E-3, H-1B1 Singapore/Chile).
+- **Pagination:** Loads **200 records per page** (most recent certified LCAs first). A **"Load More (showing X jobs)"** button appends the next 200. Filter/search changes reset to page 0.
+- **Sorting:** Descending by `decision_date` — freshest filings always first.
 
-### D. Deep-Link Sourcing & Routing
-Instead of just displaying data, the table provides immediate action vectors:
-- **One-Click Email Outreach:** Generates a pre-filled `mailto:` trigger utilizing the Department of Labor verified Point of Contact (`poc_email`). The email subject and body dynamically inject the specific job title, location, and employer name.
-- **Dynamic Career Site Search:** Since DOL data does not mandate corporate URLs, hovering over an employer reveals an external link. Clicking it dynamically maps a Google Search: `https://www.google.com/search?q={Employer_Name} "{Job_Title}" careers or jobs&tbs=qdr:y,sbd:1`. This restricts the search to the past year (`qdr:y`) and forces Google to sort by Newest (`sbd:1`), bypassing SEO junk to find the actual job posting.
+### D. Direct Outreach
+- **One-Click Email:** Pre-filled `mailto:` using the DOL-verified `poc_email`, dynamically injecting job title, location, and employer name.
+- **Career Site Search:** Clicking an employer opens a Google search scoped to the past year, sorted newest, bypassing SEO noise.
 
-### E. H1-B Sponsor Scorecards
-A dynamic evaluation tool running securely over the search results.
-- **Volume Calculation:** When search results are returned, the system grabs the unique employers in the payload and triggers localized aggregate counts (`count: 'exact', head: true`) against the entire database.
-- **Visual Badging:** Employers are automatically tagged based on their historic filing frequency:
-    - **Rare Sponsor:** <= 50 filings.
-    - **Active Sponsor:** > 50 filings.
-    - **Volume Sponsor:** > 500 filings.
-- *Utility:* Helps international students instantly gauge the risk profile of applying to a specific company. 
+### E. Sponsor Scorecard Badges
+Displayed inline on every job row:
+- **High-Volume Sponsor (X LCAs):** >500 total filings.
+- **Active Sponsor (X LCAs):** 50–500 filings.
+- **Small Sponsor (X LCAs):** <50 filings.
+- **No Lottery Required ✓** (green): Cap-exempt employer — can sponsor year-round without the H-1B lottery.
+- **Lottery Odds: XX%:** Wage-weighted FY2027 lottery probability. Wage levels 1–4 → 15.29% / 30.58% / 45.87% / 61.16%.
 
-### F. Outreach CRM (Saved Leads Panel)
-A persistent sliding drawer system to track applications.
-- **Relational Bookmarking:** Users click "Save" on any LCA record, creating a junction record bridging their `auth.uid()` and the LCA's `case_number`.
-- **Workflow Notes:** Inside the CRM panel, users can append and save rich text notes outlining their outreach status (`e.g., "Emailed hiring manager on Tuesday, awaiting response."`).
-- **Immediate Drafts:** The CRM retains the one-click email draft capability natively within the drawer.
+### F. Staffing Agency Transparency Graph ("Who's Hiring at X?")
+- Queries up to 1,000 rows where `secondary_entity_business_name` matches the search term but `employer_name` is a distinct staffing agency.
+- Groups by agency, counts placements, renders a horizontal bar chart of top 5.
+- Exposes the staffing agency chains at major firms that only hire contractors through vendors.
 
-### G. Interactive Compliance Widgets
-Dashboard widgets designed around the acute pain points of OPT visa compliance.
-- **The OPT Engine (Clock):** 
-    - Takes `EAD Start Date` and `Days Accrued Unemployed`.
-    - Automatically calculates the remaining buffer out of the strict 90-day unemployment limit against the standard 365-day timeline.
-    - Explicitly calculates and outputs the exact date the 24-month STEM Extension window opens (90 days prior to expiration).
-    - Status changes visually (glowing red) when critical deadlines approach.
-- **Wage Benchmarker:**
-    - A slide-out calculator allowing students to input an expected offer salary.
-    - Compares the offer against the exact `prevailing_wage` mandated by the specific LCA case they are viewing. 
-    - Educates the user on whether the employer meets the legal DOL requirement to sponsor the role.
+### G. OPT Survival Bar (Visa Timeline Tracker)
+- User selects: **🎓 OPT** (90-day unemployment limit) or **🔬 STEM OPT** (60-day limit — stricter).
+- Inputs: EAD Start Date + Days Accrued Unemployed.
+- Outputs: Days remaining before unemployment limit hits OR EAD expires (whichever is sooner).
+- **OPT students:** Shows "📋 File STEM Extension by [date]" — 90 days before OPT expires.
+- **STEM OPT students:** Shows "🎓 STEM OPT Active • 24-month extension".
+- March H-1B registration window dynamic alert.
+- 60-day grace period shown after EAD expiry.
+- State saved in browser `localStorage` per device.
+
+### H. Salary Check (Wage Benchmarker)
+- Slide-out calculator: input job offer salary vs. DOL prevailing wage.
+- Shows % above or below legal minimum — color-coded green/red.
+
+### I. Outreach CRM (Saved Leads Panel)
+- Authenticated users can "Save" any LCA record.
+- Sliding drawer shows saved leads with rich text notes and one-click outreach.
 
 ---
 
-## 4. Intent for Future Ideation
-This document is designed to provide complete context of the current state of LCA Mission Control. 
+## 4. Competitive Differentiation
 
-The immediate next goals focus on **"Phase 5: The Magic Bridge"**—exploring how we can bridge this read-only dashboard into an active, automated agent. Ideas previously discussed include utilizing a local listener script connected to Supabase to trigger a local browser-automation agent capable of checking the Department of Labor FLAG portal directly, or auto-filling standard workday applications based on the stored data.
+| Feature | h1bgrader | myvisajobs | This App |
+|---|---|---|---|
+| Employer H-1B history | ✅ | ✅ | ✅ |
+| **POC direct email/phone** | ❌ | ❌ | ✅ |
+| **Staffing agency placement map** | ❌ | ❌ | ✅ |
+| **Per-job lottery odds** | ❌ | ❌ | ✅ |
+| **OPT compliance timeline** | ❌ | ❌ | ✅ |
+| **One-click cold outreach** | ❌ | ❌ | ✅ |
+| Cap-exempt (no lottery) filter | ❌ | Partial | ✅ |
+| No login required | ❌ | ✅ | ✅ |
+
+---
+
+## 5. Deferred Features (Phase 5)
+
+### E-Verify Status Badge
+Goal: Badge for E-Verify enrolled employers (legally required for STEM OPT workers).
+Status: Deferred — USCIS E-Verify CSV requires heavy fuzzy matching, out of scope for Phase 1.
+
+### Live FLAG Portal Status Check ("Magic Bridge")
+Goal: Verify if a specific LCA case number is still active on the DOL FLAG portal via browser automation.
+Status: **DO NOT IMPLEMENT UNTIL CONFIRMED.** Requires a local Python `supabase-py` listener bridging the Vercel frontend to a local Antigravity browser agent.
