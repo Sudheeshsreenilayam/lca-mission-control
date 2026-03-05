@@ -47,12 +47,12 @@ export function AuthWall({ children, session, isWhitelisted }: { children: React
         window.location.reload();
     };
 
-    const containerVariants = {
+    const containerVariants: any = {
         hidden: { opacity: 0, y: 30 },
         visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: "easeOut", staggerChildren: 0.1 } }
     };
 
-    const itemVariants = {
+    const itemVariants: any = {
         hidden: { opacity: 0, y: 10 },
         visible: { opacity: 1, y: 0, transition: { duration: 0.4 } }
     };

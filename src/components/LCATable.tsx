@@ -9,6 +9,7 @@ import { Loader2, Search, Send, BookmarkPlus, ExternalLink, ShieldCheck, Landmar
 // Helper to normalise strings (trim & uppercase) for reliable matching
 const normalize = (s: string) => s.trim().toUpperCase();
 import { format } from 'date-fns';
+import { StaffingGraph } from './StaffingGraph';
 
 type LCARecord = {
     case_number: string;
@@ -287,6 +288,8 @@ export function LCATable() {
                     </select>
                 </div>
             </div>
+
+            <StaffingGraph searchTerm={searchTerm} />
 
             <div className="flex-1 overflow-auto relative z-10 min-h-[400px]">
                 {loading ? (
