@@ -109,7 +109,12 @@ export function OPTClock() {
                             <h3 className="font-medium text-neutral-200">OPT Survival Bar</h3>
                             {isSTEM && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                                    <GraduationCap className="w-3 h-3" /> STEM
+                                    <GraduationCap className="w-3 h-3" /> STEM OPT
+                                </span>
+                            )}
+                            {!isSTEM && eadStart && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                                    OPT
                                 </span>
                             )}
                         </div>
@@ -147,9 +152,14 @@ export function OPTClock() {
                                 <Bell className="w-3 h-3" /> {marchAlert}
                             </p>
                         )}
-                        {stemDeadline && (
+                        {stemDeadline && !isSTEM && (
                             <p className="text-[10px] text-emerald-400/80 flex items-center gap-1 uppercase tracking-widest font-mono">
-                                STEM Window: {stemDeadline}
+                                📋 File STEM Extension by: {stemDeadline}
+                            </p>
+                        )}
+                        {isSTEM && stemDeadline && (
+                            <p className="text-[10px] text-cyan-400/80 flex items-center gap-1 uppercase tracking-widest font-mono">
+                                🎓 STEM OPT Active • 24-month extension
                             </p>
                         )}
                         {gracePeriodEnd && (
@@ -201,21 +211,32 @@ export function OPTClock() {
                         />
                     </div>
 
-                    {/* STEM Toggle */}
-                    <div className="flex items-center justify-between">
-                        <Label className="text-xs text-neutral-400 flex items-center gap-2">
-                            <GraduationCap className="w-3.5 h-3.5" /> STEM Degree?
-                        </Label>
-                        <button
-                            onClick={(e) => { e.stopPropagation(); setIsSTEM(!isSTEM); }}
-                            className={`relative w-10 h-5 rounded-full transition-colors ${isSTEM ? 'bg-cyan-600' : 'bg-neutral-700'}`}
-                        >
-                            <div className={`w-4 h-4 bg-white rounded-full absolute top-0.5 transition-transform ${isSTEM ? 'translate-x-5' : 'translate-x-0.5'}`}></div>
-                        </button>
+                    {/* Visa Status Selector */}
+                    <div className="space-y-2">
+                        <Label className="text-xs text-neutral-400">Current Visa Status</Label>
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                onClick={(e) => { e.stopPropagation(); setIsSTEM(false); }}
+                                className={`py-2 px-3 rounded-lg text-xs font-medium border transition-all ${!isSTEM
+                                        ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-300'
+                                        : 'bg-black/30 border-white/10 text-neutral-500 hover:border-white/20'
+                                    }`}
+                            >
+                                🎓 OPT
+                                <div className="text-[9px] opacity-60 mt-0.5">90-day limit</div>
+                            </button>
+                            <button
+                                onClick={(e) => { e.stopPropagation(); setIsSTEM(true); }}
+                                className={`py-2 px-3 rounded-lg text-xs font-medium border transition-all ${isSTEM
+                                        ? 'bg-cyan-600/20 border-cyan-500/50 text-cyan-300'
+                                        : 'bg-black/30 border-white/10 text-neutral-500 hover:border-white/20'
+                                    }`}
+                            >
+                                🔬 STEM OPT
+                                <div className="text-[9px] opacity-60 mt-0.5">60-day limit</div>
+                            </button>
+                        </div>
                     </div>
-                    <p className="text-[10px] text-neutral-600 -mt-2">
-                        {isSTEM ? 'STEM OPT: 60-day unemployment limit + 24-month extension' : 'Standard OPT: 90-day unemployment limit'}
-                    </p>
 
                     <Button
                         className="w-full bg-indigo-600 hover:bg-indigo-500 text-white h-8 mt-2 text-xs"
