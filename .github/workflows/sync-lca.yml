@@ -1,0 +1,45 @@
+name: Quarterly LCA Data Sync
+
+on:
+  # Runs on the 15th of Jan, Apr, Jul, Oct at 9am UTC
+  # (DOL typically releases new quarterly files in these months)
+  schedule:
+    - cron: '0 9 15 1,4,7,10 *'
+
+  # Allow manual trigger from GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      fiscal_year:
+        description: 'Fiscal Year (e.g. 2025)'
+        required: false
+        default: ''
+      quarter:
+        description: 'Quarter (Q1, Q2, Q3, or Q4)'
+        required: false
+        default: ''
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install @supabase/supabase-js csv-parse
+        working-directory: ${{ github.workspace }}
+
+      - name: Run LCA sync script
+        env:
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FISCAL_YEAR: ${{ github.event.inputs.fiscal_year }}
+          QUARTER: ${{ github.event.inputs.quarter }}
+        run: node scripts/sync-lca.js
