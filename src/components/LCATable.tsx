@@ -36,9 +36,13 @@ type LCARecord = {
 export function LCATable() {
     const [data, setData] = useState<LCARecord[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedState, setSelectedState] = useState('');
     const [selectedVisa, setSelectedVisa] = useState('');
+    const [page, setPage] = useState(0);
+    const [hasMore, setHasMore] = useState(true);
+    const PAGE_SIZE = 200;
     const supabase = createClient();
 
     const US_STATES = [
@@ -108,61 +112,43 @@ export function LCATable() {
         });
     };
 
+    const fetchRecords = async (pageIndex: number, append: boolean) => {
+        if (append) setLoadingMore(true); else setLoading(true);
+
+        let query = supabase
+            .from('lca_records')
+            .select('*')
+            .eq('case_status', 'Certified');
+
+        if (searchTerm) {
+            query = query.or(`job_title.ilike.%${searchTerm}%,employer_name.ilike.%${searchTerm}%,end_client_name.ilike.%${searchTerm}%`);
+        }
+        if (selectedState) query = query.eq('worksite_state', selectedState);
+        if (selectedVisa) query = query.eq('visa_class', selectedVisa);
+
+        const { data: records, error } = await query
+            .order('decision_date', { ascending: false })
+            .range(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE - 1);
+
+        if (!error && records) {
+            const enriched = await enrichRecords(records);
+            setData(prev => append ? [...prev, ...enriched] : enriched);
+            setHasMore(records.length === PAGE_SIZE);
+        }
+        if (append) setLoadingMore(false); else setLoading(false);
+    };
+
+    // Initial load + filter/search changes (resets to page 0)
     useEffect(() => {
-        const fetchInitialLogs = async () => {
-            setLoading(true);
-            let query = supabase
-                .from('lca_records')
-                .select('*')
-                .eq('case_status', 'Certified');
-
-            if (selectedState) query = query.eq('worksite_state', selectedState);
-            if (selectedVisa) query = query.eq('visa_class', selectedVisa);
-
-            const { data: records, error } = await query
-                .order('decision_date', { ascending: false })
-                .limit(50);
-
-            if (!error && records) {
-                const enriched = await enrichRecords(records);
-                setData(enriched);
-            }
-            setLoading(false);
-        };
-
-        fetchInitialLogs();
-    }, []);
-
-    // Debounced Search with enrichment
-    useEffect(() => {
-        const handler = setTimeout(async () => {
-            setLoading(true);
-            let query = supabase
-                .from('lca_records')
-                .select('*');
-
-            if (searchTerm) {
-                query = query.or(`job_title.ilike.%${searchTerm}%,employer_name.ilike.%${searchTerm}%,end_client_name.ilike.%${searchTerm}%`);
-            }
-
-            query = query.eq('case_status', 'Certified');
-
-            if (selectedState) query = query.eq('worksite_state', selectedState);
-            if (selectedVisa) query = query.eq('visa_class', selectedVisa);
-
-            const { data: searchResults, error } = await query
-                .order('decision_date', { ascending: false })
-                .limit(50);
-
-            if (!error && searchResults) {
-                const enriched = await enrichRecords(searchResults);
-                setData(enriched);
-            }
-            setLoading(false);
-        }, 500);
-
-        return () => clearTimeout(handler);
+        setPage(0);
+        fetchRecords(0, false);
     }, [searchTerm, selectedState, selectedVisa]);
+
+    const handleLoadMore = () => {
+        const nextPage = page + 1;
+        setPage(nextPage);
+        fetchRecords(nextPage, true);
+    };
 
     const generateMailto = (record: LCARecord) => {
         const subject = encodeURIComponent(`Application for ${record.job_title} role at ${record.employer_name}`);
@@ -383,6 +369,26 @@ export function LCATable() {
                     </tbody>
                 </table>
             </div>
+
+            {/* Load More Footer */}
+            {!loading && (hasMore || loadingMore) && (
+                <div className="flex justify-center pt-4 pb-2">
+                    <Button
+                        onClick={handleLoadMore}
+                        disabled={loadingMore}
+                        className="px-6 py-2 rounded-xl bg-white/5 border border-white/10 text-neutral-300 hover:bg-white/10 hover:text-white transition-all text-sm"
+                    >
+                        {loadingMore ? (
+                            <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading more jobs...</>
+                        ) : (
+                            `Load More (showing ${data.length} jobs)`
+                        )}
+                    </Button>
+                </div>
+            )}
+            {!loading && !hasMore && data.length > 0 && (
+                <p className="text-center text-xs text-neutral-600 py-3">All {data.length} matching jobs loaded.</p>
+            )}
         </div>
     );
 }
