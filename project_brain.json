@@ -1,0 +1,19 @@
+{
+  "project": "LCA Mission Control",
+  "vision": "A platform for international students on OPT/STEM-OPT to bypass ATS filters by using LCA data.",
+  "tech_stack": {
+    "frontend": "Next.js 15 (App Router), Tailwind CSS, shadcn/ui",
+    "backend": "Supabase (PostgreSQL + Auth)",
+    "data_source": "IT Contractors Union GitHub (FY2022-FY2025 Q4 CSV/GZ files)",
+    "agent": "Google Antigravity"
+  },
+  "architecture": {
+    "auth": "Supabase Auth with a whitelist table. Only whitelisted users can access the dashboard.",
+    "database": {
+      "lca_records": "Stores parsed, normalized LCA data.",
+      "saved_leads": "User's saved job leads (Protected by RLS).",
+      "user_profiles": "User tracking, whitelist rules."
+    },
+    "security": "Zero-tolerance for leaked secrets. Use .env exclusively. RLS enabled."
+  }
+}
