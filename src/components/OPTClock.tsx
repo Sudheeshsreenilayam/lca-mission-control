@@ -30,8 +30,8 @@ export function OPTClock() {
     }, []);
 
     useEffect(() => {
-        // STEM-OPT: 150-day unemployment limit. Standard OPT: 90-day limit.
-        const maxUnemployment = isSTEM ? 150 : 90;
+        // Standard OPT: 90-day unemployment limit. STEM-OPT Extension: 60-day limit (stricter).
+        const maxUnemployment = isSTEM ? 60 : 90;
         setUnemploymentLimit(maxUnemployment);
 
         if (eadStart) {
@@ -214,7 +214,7 @@ export function OPTClock() {
                         </button>
                     </div>
                     <p className="text-[10px] text-neutral-600 -mt-2">
-                        {isSTEM ? 'STEM: 150-day unemployment limit + 24-month extension' : 'Standard: 90-day unemployment limit'}
+                        {isSTEM ? 'STEM OPT: 60-day unemployment limit + 24-month extension' : 'Standard OPT: 90-day unemployment limit'}
                     </p>
 
                     <Button
