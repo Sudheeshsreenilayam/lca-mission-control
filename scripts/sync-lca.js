@@ -5,8 +5,7 @@
  * Downloads the latest LCA Disclosure Data from the DOL FLAG system,
  * parses the CSV, and upserts new records into Supabase.
  *
- * USAGE:
- *   node scripts/sync-lca.js
+ * USAGE: node scripts/sync-lca.js
  *
  * ENV VARS (set via GitHub Secrets):
  *   SUPABASE_URL
@@ -36,10 +35,6 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
 // ─── Quarter Detection ────────────────────────────────────────────────────────
-// DOL FY: Oct 1 → Sep 30.
-// Q1 = Oct–Dec (data released ~Feb), Q2 = Jan–Mar (data ~May),
-// Q3 = Apr–Jun (data ~Aug),          Q4 = Jul–Sep (data ~Nov)
-// We always fetch the most recently PUBLISHED quarter, not the current one.
 
 function getMostRecentPublishedQuarter() {
     if (process.env.FISCAL_YEAR && process.env.QUARTER) {
@@ -47,39 +42,19 @@ function getMostRecentPublishedQuarter() {
     }
 
     const now = new Date();
-    const m = now.getMonth() + 1; // 1–12
+    const m = now.getMonth() + 1;
     const y = now.getFullYear();
 
-    // Map current month to the most recently published quarter
-    // (give 2 month lag for DOL to publish after quarter ends)
-    if (m >= 11) {
-        // Nov–Dec: Q4 (Jul-Sep) data just released this FY
-        return { year: String(y), quarter: 'Q4' };
-    } else if (m >= 8) {
-        // Aug–Oct: Q3 (Apr-Jun) data just released this FY
-        return { year: String(y), quarter: 'Q3' };
-    } else if (m >= 5) {
-        // May–Jul: Q2 (Jan-Mar) data just released this FY
-        return { year: String(y), quarter: 'Q2' };
-    } else if (m >= 2) {
-        // Feb–Apr: Q1 (Oct-Dec) data just released. FY started last Oct.
-        // Q1 belongs to the current FY (e.g., Oct 2025 = FY2026 Q1)
-        return { year: String(y), quarter: 'Q1' };
-    } else {
-        // January: Q4 of the previous FY might be most recent
-        return { year: String(y - 1), quarter: 'Q4' };
-    }
+    if (m >= 11) return { year: String(y), quarter: 'Q4' };
+    if (m >= 8) return { year: String(y), quarter: 'Q3' };
+    if (m >= 5) return { year: String(y), quarter: 'Q2' };
+    if (m >= 2) return { year: String(y), quarter: 'Q1' };
+    return { year: String(y - 1), quarter: 'Q4' };
 }
 
 // ─── URL Candidates ───────────────────────────────────────────────────────────
-// DOL has changed their URL structure over time.
-// We try several patterns in order.
 
 function buildUrlCandidates(year, quarter) {
-    const qNum = quarter.replace('Q', '');
-    const yearShort = year.slice(-2);
-
-    // Map quarter to approximate release month (for the date-prefixed URLs)
     const releaseDatePrefixes = {
         Q1: [`${year}-01`, `${year}-02`, `${String(Number(year) - 1)}-12`],
         Q2: [`${year}-04`, `${year}-05`, `${year}-03`],
@@ -91,19 +66,14 @@ function buildUrlCandidates(year, quarter) {
     const base = 'https://flag.dol.gov/sites/default/files';
 
     const candidates = [
-        // No date prefix (newer format)
         `${base}/LCA_Disclosure_Data_FY${year}_${quarter}.csv`,
         `${base}/LCA_Disclosure_Data_FY${year}_${quarter}.csv.gz`,
     ];
 
-    // Date-prefixed variants
     for (const prefix of prefixes) {
         candidates.push(`${base}/${prefix}/LCA_Disclosure_Data_FY${year}_${quarter}.csv`);
         candidates.push(`${base}/${prefix}/LCA_Disclosure_Data_FY${year}_${quarter}.csv.gz`);
     }
-
-    // Department of Labor alternative format (older)
-    candidates.push(`https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY${year}_${quarter}.xlsx`);
 
     return candidates;
 }
@@ -161,6 +131,7 @@ function mapRow(row) {
         decision_date: row['DECISION_DATE']?.trim() || null,
         poc_email: row['CONTACT_EMAIL']?.trim() || null,
         poc_phone_number: row['CONTACT_PHONE_NUMBER']?.trim() || null,
+        willful_violator: (row['WILLFUL_VIOLATOR'] || 'N').trim().toUpperCase(),
     };
 }
 
@@ -177,7 +148,7 @@ async function main() {
     if (!found) {
         console.error('\n❌ Could not find the LCA file at any known URL.');
         console.error('   The DOL may not have published this quarter yet.');
-        console.error('   You can manually trigger the workflow with FISCAL_YEAR and QUARTER inputs.');
+        console.error('   Manually trigger the workflow with FISCAL_YEAR and QUARTER inputs.');
         process.exit(1);
     }
 
@@ -204,12 +175,9 @@ async function main() {
         totalRows++;
         const mapped = mapRow(row);
 
-        // Skip rows missing required fields
         if (!mapped.case_number || !mapped.job_title || !mapped.employer_name) {
             totalSkipped++; continue;
         }
-
-        // Only insert Certified records
         if (mapped.case_status?.toLowerCase() !== 'certified') {
             totalSkipped++; continue;
         }
@@ -221,18 +189,14 @@ async function main() {
                 .from('lca_records')
                 .upsert(batch, { onConflict: 'case_number', ignoreDuplicates: true });
 
-            if (error) {
-                console.error(`\n⚠️  Batch error at row ${totalRows}:`, error.message);
-            } else {
-                totalInserted += batch.length;
-            }
+            if (error) console.error(`\n⚠️  Batch error at row ${totalRows}:`, error.message);
+            else totalInserted += batch.length;
 
             process.stdout.write(`\r   Rows processed: ${totalRows.toLocaleString()} | Inserted: ${totalInserted.toLocaleString()} | Skipped: ${totalSkipped.toLocaleString()}   `);
             batch = [];
         }
     }
 
-    // Flush remaining rows
     if (batch.length > 0) {
         const { error } = await supabase
             .from('lca_records')

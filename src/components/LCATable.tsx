@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Loader2, Search, Send, BookmarkPlus, ExternalLink, ShieldCheck, Landmark, Dices, Building2 } from 'lucide-react';
+import { Loader2, Search, Send, BookmarkPlus, ExternalLink, ShieldCheck, Landmark, Dices, Building2, AlertTriangle, Ban, UserCheck, Users } from 'lucide-react';
 
 // Helper to normalise strings (trim & uppercase) for reliable matching
 const normalize = (s: string) => s.trim().toUpperCase();
@@ -31,6 +31,11 @@ type LCARecord = {
     total_h1b_approvals?: number;
     vendor_placement_count?: number;
     vendor_placement_client?: string;
+    // Trust & Transparency fields
+    willful_violator?: string;      // 'Y' or 'N' from DOL LCA filing
+    is_debarred?: boolean;          // from debarred_employers table
+    debarment_end_date?: string;    // ISO date string
+    debarment_reason?: string;
 };
 
 export function LCATable() {
@@ -43,6 +48,7 @@ export function LCATable() {
     const [selectedLevel, setSelectedLevel] = useState('');
     const [sortBy, setSortBy] = useState<'recent' | 'odds'>('recent');
     const [noLotteryOnly, setNoLotteryOnly] = useState(false);
+    const [directHireOnly, setDirectHireOnly] = useState(false);
     const [page, setPage] = useState(0);
     const [hasMore, setHasMore] = useState(true);
     const PAGE_SIZE = 200;
@@ -55,7 +61,7 @@ export function LCATable() {
         'senior': { min: 110000, max: Infinity },
     };
 
-    // Client-side derived list — applies level filter, No Lottery toggle, and sort
+    // Client-side derived list — applies level, No Lottery, Direct Hire filters, and sort
     const displayData = (() => {
         let result = [...data];
 
@@ -66,6 +72,10 @@ export function LCATable() {
 
         if (noLotteryOnly) {
             result = result.filter(r => r.is_cap_exempt === true);
+        }
+
+        if (directHireOnly) {
+            result = result.filter(r => !r.end_client_name || r.end_client_name === r.employer_name);
         }
 
         if (sortBy === 'odds') {
@@ -127,10 +137,20 @@ export function LCATable() {
             }
         }));
 
+        // 4. Debarred employer lookup
+        const { data: debarredData } = await supabase
+            .from('debarred_employers')
+            .select('employer_name, is_debarred, debarment_end_date, reason')
+            .in('employer_name', uniqueEmployers.map(normalize));
+
+        const debarredMap = new Map<string, { is_debarred: boolean; debarment_end_date: string | null; reason: string | null }>();
+        debarredData?.forEach(d => debarredMap.set(normalize(d.employer_name), d));
+
         // Merge all enrichments
         return records.map(record => {
             const meta = metaMap.get(normalize(record.employer_name));
             const vendor = vendorInsights[record.employer_name];
+            const debarred = debarredMap.get(normalize(record.employer_name));
             return {
                 ...record,
                 employer_lca_count: countsByEmployer[record.employer_name],
@@ -138,6 +158,9 @@ export function LCATable() {
                 total_h1b_approvals: meta?.total_h1b_approvals || 0,
                 vendor_placement_count: vendor?.count,
                 vendor_placement_client: vendor?.client,
+                is_debarred: debarred?.is_debarred || false,
+                debarment_end_date: debarred?.debarment_end_date || undefined,
+                debarment_reason: debarred?.reason || undefined,
             };
         });
     };
@@ -265,6 +288,55 @@ export function LCATable() {
         );
     };
 
+    // Trust Score badges: Level 2 (debarred) and Level 1 (willful violator)
+    const getTrustBadges = (record: LCARecord) => {
+        const badges = [];
+
+        if (record.is_debarred) {
+            const endDate = record.debarment_end_date
+                ? new Date(record.debarment_end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                : 'Unknown date';
+            badges.push(
+                <span
+                    key="debarred"
+                    title="This employer has been formally debarred by the DOL and is INELIGIBLE to sponsor H-1B visas during this period."
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-red-600/20 text-red-400 border border-red-500/40 cursor-help"
+                >
+                    <Ban className="w-3 h-3" /> Debarred until {endDate}
+                </span>
+            );
+        } else if (record.willful_violator === 'Y') {
+            badges.push(
+                <span
+                    key="violator"
+                    title="This employer has been flagged by the DOL for willful labor violations. Proceed with caution regarding sponsorship reliability."
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-orange-500/10 text-orange-400 border border-orange-500/20 cursor-help"
+                >
+                    <AlertTriangle className="w-3 h-3" /> History of Violations
+                </span>
+            );
+        }
+
+        return badges.length > 0 ? <>{badges}</> : null;
+    };
+
+    // Direct Hire vs Staffing badge
+    const getHireBadge = (record: LCARecord) => {
+        const isDirectHire = !record.end_client_name || record.end_client_name === record.employer_name;
+        if (isDirectHire) {
+            return (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-green-500/10 text-green-400 border border-green-500/20">
+                    <UserCheck className="w-3 h-3" /> Direct Hire
+                </span>
+            );
+        }
+        return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                <Users className="w-3 h-3" /> Staffing/Vendor
+            </span>
+        );
+    };
+
     return (
         <div className="flex flex-col h-full bg-black/40 backdrop-blur-xl border border-white/10 rounded-3xl overflow-hidden shadow-2xl relative">
             <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff05_1px,transparent_1px),linear-gradient(to_bottom,#ffffff05_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_60%_at_50%_0%,#000_70%,transparent_100%)] pointer-events-none"></div>
@@ -326,11 +398,21 @@ export function LCATable() {
                     <button
                         onClick={() => setNoLotteryOnly(v => !v)}
                         className={`h-11 px-4 rounded-xl text-sm font-medium border transition-all whitespace-nowrap ${noLotteryOnly
-                                ? 'bg-green-500/20 border-green-500/40 text-green-400'
-                                : 'bg-white/[0.03] border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                            ? 'bg-green-500/20 border-green-500/40 text-green-400'
+                            : 'bg-white/[0.03] border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.06]'
                             }`}
                     >
                         ✓ No Lottery Only
+                    </button>
+
+                    <button
+                        onClick={() => setDirectHireOnly(v => !v)}
+                        className={`h-11 px-4 rounded-xl text-sm font-medium border transition-all whitespace-nowrap ${directHireOnly
+                                ? 'bg-blue-500/20 border-blue-500/40 text-blue-400'
+                                : 'bg-white/[0.03] border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                    >
+                        <UserCheck className="w-3.5 h-3.5 inline mr-1" />Direct Hire Only
                     </button>
                 </div>
             </div>
@@ -400,7 +482,9 @@ export function LCATable() {
                                     <div className="flex flex-wrap gap-1.5 mt-2">
                                         {record.employer_lca_count !== undefined && getScorecardBadge(record.employer_lca_count)}
                                         {getCapExemptBadge(record.is_cap_exempt)}
+                                        {getHireBadge(record)}
                                         {getVendorPlacementBadge(record)}
+                                        {getTrustBadges(record)}
                                     </div>
                                 </td>
                                 <td className="px-6 py-4 align-top">
