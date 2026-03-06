@@ -35,6 +35,19 @@ CREATE TABLE lca_records (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+-- Optimization: Text Search Indexes (GIN pg_trgm) for ILIKE queries
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS idx_lca_job_title_trgm ON lca_records USING gin (job_title gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_lca_employer_name_trgm ON lca_records USING gin (employer_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_lca_end_client_name_trgm ON lca_records USING gin (end_client_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_lca_secondary_entity_trgm ON lca_records USING gin (secondary_entity_business_name gin_trgm_ops);
+
+-- Optimization: B-Tree Indexes for sorting and exact match filters
+CREATE INDEX IF NOT EXISTS idx_lca_case_status ON lca_records (case_status);
+CREATE INDEX IF NOT EXISTS idx_lca_decision_date ON lca_records (decision_date DESC);
+CREATE INDEX IF NOT EXISTS idx_lca_worksite_state ON lca_records (worksite_state);
+CREATE INDEX IF NOT EXISTS idx_lca_visa_class ON lca_records (visa_class);
+
 -- Enable RLS for lca_records
 ALTER TABLE lca_records ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Whitelisted users can view LCA records." 
