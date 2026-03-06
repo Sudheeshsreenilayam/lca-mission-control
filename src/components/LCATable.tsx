@@ -408,8 +408,8 @@ export function LCATable() {
                     <button
                         onClick={() => setDirectHireOnly(v => !v)}
                         className={`h-11 px-4 rounded-xl text-sm font-medium border transition-all whitespace-nowrap ${directHireOnly
-                                ? 'bg-blue-500/20 border-blue-500/40 text-blue-400'
-                                : 'bg-white/[0.03] border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                            ? 'bg-blue-500/20 border-blue-500/40 text-blue-400'
+                            : 'bg-white/[0.03] border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.06]'
                             }`}
                     >
                         <UserCheck className="w-3.5 h-3.5 inline mr-1" />Direct Hire Only
@@ -417,9 +417,13 @@ export function LCATable() {
                 </div>
             </div>
 
-            <StaffingGraph searchTerm={searchTerm} />
-
             <div className="flex-1 overflow-auto relative z-10 min-h-[400px]">
+                {searchTerm && searchTerm.length >= 3 && (
+                    <div className="px-6 pt-6">
+                        <StaffingGraph searchTerm={searchTerm} />
+                    </div>
+                )}
+
                 {loading ? (
                     <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 backdrop-blur-sm z-20">
                         <Loader2 className="w-8 h-8 animate-spin text-indigo-500 mb-4" />
@@ -494,7 +498,7 @@ export function LCATable() {
                                     <div className="text-neutral-500 text-[10px] uppercase font-mono tracking-widest mb-2">
                                         Prevailing: ${record.prevailing_wage?.toLocaleString()}
                                     </div>
-                                    {record.prevailing_wage && getLotteryOddsBadge(record.prevailing_wage)}
+                                    {!record.is_cap_exempt && record.prevailing_wage && getLotteryOddsBadge(record.prevailing_wage)}
                                 </td>
                                 <td className="px-6 py-4 align-top text-right space-x-2">
                                     <Button
