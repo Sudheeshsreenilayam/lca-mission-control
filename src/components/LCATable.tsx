@@ -40,10 +40,40 @@ export function LCATable() {
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedState, setSelectedState] = useState('');
     const [selectedVisa, setSelectedVisa] = useState('');
+    const [selectedLevel, setSelectedLevel] = useState('');
+    const [sortBy, setSortBy] = useState<'recent' | 'odds'>('recent');
+    const [noLotteryOnly, setNoLotteryOnly] = useState(false);
     const [page, setPage] = useState(0);
     const [hasMore, setHasMore] = useState(true);
     const PAGE_SIZE = 200;
     const supabase = createClient();
+
+    // DOL wage level tiers (same thresholds used for lottery odds badges)
+    const LEVEL_RANGES: Record<string, { min: number; max: number }> = {
+        'entry': { min: 0, max: 54999 },
+        'mid': { min: 55000, max: 109999 },
+        'senior': { min: 110000, max: Infinity },
+    };
+
+    // Client-side derived list — applies level filter, No Lottery toggle, and sort
+    const displayData = (() => {
+        let result = [...data];
+
+        if (selectedLevel && LEVEL_RANGES[selectedLevel]) {
+            const { min, max } = LEVEL_RANGES[selectedLevel];
+            result = result.filter(r => (r.prevailing_wage ?? 0) >= min && (r.prevailing_wage ?? 0) <= max);
+        }
+
+        if (noLotteryOnly) {
+            result = result.filter(r => r.is_cap_exempt === true);
+        }
+
+        if (sortBy === 'odds') {
+            result = result.sort((a, b) => (b.prevailing_wage ?? 0) - (a.prevailing_wage ?? 0));
+        }
+
+        return result;
+    })();
 
     const US_STATES = [
         "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID",
@@ -250,9 +280,9 @@ export function LCATable() {
                         onChange={(e) => setSearchTerm(e.target.value)}
                     />
                 </div>
-                <div className="flex items-center gap-3 w-full md:w-auto">
+                <div className="flex items-center gap-3 w-full md:w-auto flex-wrap">
                     <select
-                        className="bg-white/[0.03] border border-white/10 text-white outline-none rounded-xl h-11 px-3 text-sm focus:border-indigo-500/50 focus:ring-1 focus:ring-indigo-500/50 cursor-pointer appearance-none min-w-[120px]"
+                        className="bg-white/[0.03] border border-white/10 text-white outline-none rounded-xl h-11 px-3 text-sm focus:border-indigo-500/50 cursor-pointer appearance-none min-w-[120px]"
                         value={selectedState}
                         onChange={(e) => setSelectedState(e.target.value)}
                     >
@@ -263,7 +293,7 @@ export function LCATable() {
                     </select>
 
                     <select
-                        className="bg-white/[0.03] border border-white/10 text-white outline-none rounded-xl h-11 px-3 text-sm focus:border-indigo-500/50 focus:ring-1 focus:ring-indigo-500/50 cursor-pointer appearance-none min-w-[140px]"
+                        className="bg-white/[0.03] border border-white/10 text-white outline-none rounded-xl h-11 px-3 text-sm focus:border-indigo-500/50 cursor-pointer appearance-none min-w-[140px]"
                         value={selectedVisa}
                         onChange={(e) => setSelectedVisa(e.target.value)}
                     >
@@ -272,6 +302,36 @@ export function LCATable() {
                             <option key={vc} value={vc} className="bg-neutral-900">{vc}</option>
                         ))}
                     </select>
+
+                    <select
+                        className="bg-white/[0.03] border border-white/10 text-white outline-none rounded-xl h-11 px-3 text-sm focus:border-indigo-500/50 cursor-pointer appearance-none min-w-[150px]"
+                        value={selectedLevel}
+                        onChange={(e) => setSelectedLevel(e.target.value)}
+                    >
+                        <option value="" className="bg-neutral-900">All Levels</option>
+                        <option value="entry" className="bg-neutral-900">🟡 Entry (under $55k)</option>
+                        <option value="mid" className="bg-neutral-900">🔵 Mid ($55k–$110k)</option>
+                        <option value="senior" className="bg-neutral-900">🟢 Senior ($110k+)</option>
+                    </select>
+
+                    <select
+                        className="bg-white/[0.03] border border-white/10 text-white outline-none rounded-xl h-11 px-3 text-sm focus:border-indigo-500/50 cursor-pointer appearance-none min-w-[160px]"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as 'recent' | 'odds')}
+                    >
+                        <option value="recent" className="bg-neutral-900">Sort: Most Recent</option>
+                        <option value="odds" className="bg-neutral-900">Sort: Highest Odds ↓</option>
+                    </select>
+
+                    <button
+                        onClick={() => setNoLotteryOnly(v => !v)}
+                        className={`h-11 px-4 rounded-xl text-sm font-medium border transition-all whitespace-nowrap ${noLotteryOnly
+                                ? 'bg-green-500/20 border-green-500/40 text-green-400'
+                                : 'bg-white/[0.03] border-white/10 text-neutral-400 hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                    >
+                        ✓ No Lottery Only
+                    </button>
                 </div>
             </div>
 
@@ -298,11 +358,18 @@ export function LCATable() {
                         {data.length === 0 && !loading && (
                             <tr>
                                 <td colSpan={4} className="px-6 py-12 text-center text-neutral-500">
-                                    No records found matching your telemetry parameters.
+                                    No jobs found matching your search. Try different keywords or filters.
                                 </td>
                             </tr>
                         )}
-                        {data.map((record) => (
+                        {displayData.length === 0 && data.length > 0 && !loading && (
+                            <tr>
+                                <td colSpan={4} className="px-6 py-12 text-center text-neutral-500">
+                                    No jobs match your active filters. Try adjusting Level, Sort, or the No Lottery toggle.
+                                </td>
+                            </tr>
+                        )}
+                        {displayData.map((record) => (
                             <tr key={record.case_number} className="hover:bg-white/[0.02] transition-colors">
                                 <td className="px-6 py-4 align-top">
                                     <div className="font-medium text-neutral-200 mb-1">{record.job_title}</div>
@@ -381,13 +448,13 @@ export function LCATable() {
                         {loadingMore ? (
                             <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading more jobs...</>
                         ) : (
-                            `Load More (showing ${data.length} jobs)`
+                            `Load More (showing ${displayData.length} of ${data.length} jobs)`
                         )}
                     </Button>
                 </div>
             )}
             {!loading && !hasMore && data.length > 0 && (
-                <p className="text-center text-xs text-neutral-600 py-3">All {data.length} matching jobs loaded.</p>
+                <p className="text-center text-xs text-neutral-600 py-3">All {data.length} matching jobs loaded — showing {displayData.length} after filters.</p>
             )}
         </div>
     );
