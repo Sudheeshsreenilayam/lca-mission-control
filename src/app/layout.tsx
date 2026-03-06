@@ -13,16 +13,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "H-1B Job Finder",
-  description: "Find H-1B sponsoring employers using real LCA data. Search by company, job title, or city — and contact hiring managers directly.",
+  title: "H-1B Job Finder & Direct Outreach",
+  description: "Find H-1B sponsoring employers using real LCA data — and contact hiring managers directly with DOL-verified email addresses. No ATS. No middleman.",
   icons: {
     icon: "/favicon.png",
     shortcut: "/favicon.png",
     apple: "/favicon.png",
   },
   openGraph: {
-    title: "H-1B Job Finder",
-    description: "Find H-1B sponsoring employers using real LCA data. Search by company, job title, or city — and contact hiring managers directly.",
+    title: "H-1B Job Finder & Direct Outreach",
+    description: "Find H-1B sponsoring employers using real LCA data — and contact hiring managers directly with DOL-verified email addresses. No ATS. No middleman.",
     type: "website",
   },
 };
