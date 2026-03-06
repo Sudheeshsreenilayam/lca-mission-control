@@ -12,7 +12,7 @@ This tool (live at **opt-engine.vercel.app**) is built for F-1 visa holders on O
 - **Backend & Database:** Supabase (PostgreSQL with Row Level Security).
 - **Auth:** Supabase Auth (optional — app is publicly accessible without login).
 - **Deployment:** Vercel (auto-deploys from GitHub `main` branch).
-- **Data Source:** Department of Labor LCA Disclosure Data (FY2022–FY2025).
+- **Data Source:** Department of Labor LCA Disclosure Data (FY2022–FY2026 Q1).
 
 ---
 
@@ -27,7 +27,7 @@ This tool (live at **opt-engine.vercel.app**) is built for F-1 visa holders on O
 - **Admin sign-in available:** Admins log in for privileged operations (Saved Leads CRM). Auth flow uses plain English — "Sign In", "Create Account", "Request Access", "Sign Out".
 
 ### C. Job Search Table (`LCATable`)
-- **Debounced search:** `ILIKE` pattern match across `job_title`, `employer_name`, and `end_client_name` with a 500ms debounce.
+- **Debounced search:** 500ms debounced search across `job_title`, `employer_name`, and `end_client_name` utilizing Supabase PostgreSQL `pg_trgm` GIN indexes for lightning-fast `ILIKE` text matching on 1M+ rows without full table scans.
 - **Filters:** U.S. state (`worksite_state`) and Visa Class (H-1B, E-3, H-1B1 Singapore/Chile).
 - **Pagination:** Loads **200 records per page** (most recent certified LCAs first). A **"Load More (showing X jobs)"** button appends the next 200. Filter/search changes reset to page 0.
 - **Sorting:** Descending by `decision_date` — freshest filings always first.
@@ -41,7 +41,7 @@ Displayed inline on every job row:
 - **High-Volume Sponsor (X LCAs):** >500 total filings.
 - **Active Sponsor (X LCAs):** 50–500 filings.
 - **Small Sponsor (X LCAs):** <50 filings.
-- **No Lottery Required ✓** (green): Cap-exempt employer — can sponsor year-round without the H-1B lottery.
+- **No Lottery Required ✓** (green): Cap-exempt employer (universities, non-profits, government research). Calculated securely by identifying the employer's *dominant* NAICS sector code (61, 62, 92) across all filings, preventing IT consulting firms from being incorrectly flagged due to client placements.
 - **Lottery Odds: XX%:** Wage-weighted FY2027 lottery probability. Wage levels 1–4 → 15.29% / 30.58% / 45.87% / 61.16%.
 
 ### F. Staffing Agency Transparency Graph ("Who's Hiring at X?")

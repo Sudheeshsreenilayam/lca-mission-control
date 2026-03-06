@@ -27,8 +27,8 @@ Each job row has colored badges that give you instant insight:
 
 | Badge | What it means |
 |---|---|
-| 🟢 **No Lottery Required ✓** | This employer is cap-exempt (university, non-profit, government). You can be sponsored **any time of year** without entering the March lottery. |
-| 🎲 **Lottery Odds: 61%** | Your estimated chance of winning the H-1B lottery if this employer sponsors you. Higher salary → better odds. |
+| 🟢 **No Lottery Required ✓** | This employer is cap-exempt (university, non-profit, government research). You can be sponsored **any time of year** without entering the March lottery. |
+| 🎲 **Lottery Odds: 61%** | Your estimated chance of winning the H-1B lottery if this employer sponsors you. Higher salary → better odds. *(Note: This badge is intentionally hidden for cap-exempt employers since they bypass the lottery).* |
 | 🏢 **High-Volume Sponsor (1,500 LCAs)** | This company files a lot of H-1B petitions. They are experienced sponsors. |
 | 🏢 **Active Sponsor (200 LCAs)** | Regular sponsor — sponsors consistently. |
 | 🏢 **Small Sponsor (12 LCAs)** | Sponsors occasionally. |
