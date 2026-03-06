@@ -30,11 +30,10 @@ async function processDataHubFiles() {
     const dataHubDir = path.resolve(__dirname, '../../H1B datahub');
     const files = fs.readdirSync(dataHubDir).filter(f => f.endsWith('.csv'));
 
-    // Map: employer_name -> { naics, total_approvals, is_cap_exempt }
+    // Map: employer_name -> { naicsCounts: Record<string, number>, total_approvals: number }
     const employerMap = new Map<string, {
-        naics: string;
+        naicsCounts: Record<string, number>;
         total_approvals: number;
-        is_cap_exempt: boolean;
     }>();
 
     for (const file of files) {
@@ -84,39 +83,47 @@ async function processDataHubFiles() {
             // Normalise employer name for reliable matching
             const employer = normalize(rawEmployer);
 
-            // Store the original NAICS sector code (numeric) for later use
-            const naicsSector = sectorCode;
-
             const existing = employerMap.get(employer);
             if (existing) {
                 existing.total_approvals += approvals;
-                if (isCapExempt) existing.is_cap_exempt = true;
+                existing.naicsCounts[sectorCode] = (existing.naicsCounts[sectorCode] || 0) + approvals;
             } else {
                 employerMap.set(employer, {
-                    naics: naicsSector,
-                    total_approvals: approvals,
-                    is_cap_exempt: isCapExempt
+                    naicsCounts: { [sectorCode]: approvals },
+                    total_approvals: approvals
                 });
             }
         }
-
-        console.log(`  Cap-Exempt rows in this file: ${capExemptCount}`);
     }
 
     console.log(`\n=== SUMMARY ===`);
     console.log(`Total unique employers: ${employerMap.size}`);
 
-    const capExemptEmployers = Array.from(employerMap.entries())
-        .filter(([_, v]) => v.is_cap_exempt);
-    console.log(`Cap-Exempt employers: ${capExemptEmployers.length}`);
-
     // Prepare records for Supabase
-    const recordsToInsert = Array.from(employerMap.entries()).map(([name, data]) => ({
-        employer_name: name, // already normalized
-        naics_sector: data.naics,
-        total_h1b_approvals: Math.round(data.total_approvals),
-        is_cap_exempt: data.is_cap_exempt,
-    }));
+    const recordsToInsert = Array.from(employerMap.entries()).map(([name, data]) => {
+        // Find the dominant NAICS sector code for this employer
+        let primaryNaics = '';
+        let maxCount = -1;
+        for (const [naics, count] of Object.entries(data.naicsCounts)) {
+            if (count > maxCount) {
+                maxCount = count;
+                primaryNaics = naics;
+            }
+        }
+
+        // Only classify as Cap-Exempt if their PRIMARY NAICS sector is 61, 62, or 92
+        const isCapExempt = CAP_EXEMPT_CODES.includes(primaryNaics);
+
+        return {
+            employer_name: name, // already normalized
+            naics_sector: primaryNaics,
+            total_h1b_approvals: Math.round(data.total_approvals),
+            is_cap_exempt: isCapExempt,
+        };
+    });
+
+    const capExemptEmployers = recordsToInsert.filter(r => r.is_cap_exempt);
+    console.log(`Cap-Exempt employers: ${capExemptEmployers.length}`);
 
     console.log(`\nUpserting ${recordsToInsert.length} employers to Supabase...`);
 
