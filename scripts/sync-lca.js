@@ -104,7 +104,14 @@ function tryFetch(url, redirects = 0) {
                 console.log(`  ↪ Redirect → ${res.headers.location}`);
                 return tryFetch(res.headers.location, redirects + 1).then(resolve).catch(reject);
             }
-            if (res.statusCode === 200) return resolve(res);
+            if (res.statusCode === 200) {
+                const contentType = res.headers['content-type'] || '';
+                if (contentType.includes('text/html')) {
+                    res.destroy();
+                    return reject(new Error('DOL server returned HTML (likely bot protection redirect) instead of the actual file.'));
+                }
+                return resolve(res);
+            }
             res.destroy();
             reject(new Error(`HTTP ${res.statusCode}`));
         }).on('error', reject);
