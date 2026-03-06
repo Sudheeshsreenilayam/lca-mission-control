@@ -87,34 +87,39 @@ function buildUrlCandidates(year, quarter) {
 }
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
-function tryFetch(url, redirects = 0) {
+function tryFetch(url) {
     return new Promise((resolve, reject) => {
-        if (redirects > 5) return reject(new Error('Too many redirects'));
-        const client = url.startsWith('https') ? https : http;
-        const options = {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-                'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,application/octet-stream,*/*',
-                'Accept-Language': 'en-US,en;q=0.9',
-                'Referer': 'https://www.dol.gov/agencies/eta/foreign-labor/performance',
+        // We use curl instead of Node's http client because DOL's bot protection
+        // aggressively fingerprints Node.js TLS/HTTP signatures and serves HTML.
+        // curl with a forged User-Agent bypasses this on most systems (including Actions).
+        const { exec } = require('child_process');
+        const tmpPath = path.join(__dirname, `_curl_tmp_${Date.now()}.bin`);
+
+        // Follow redirects (-L), silent (-s), fail on HTTP errors (-f), set output (-o)
+        const cmd = `curl -s -f -L -o "${tmpPath}" ` +
+            `-A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36" ` +
+            `-e "https://www.dol.gov/agencies/eta/foreign-labor/performance" ` +
+            `"${url}"`;
+
+        exec(cmd, (error) => {
+            if (error) {
+                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+                return reject(new Error(`curl failed: ${error.message}`));
             }
-        };
-        client.get(url, options, res => {
-            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                console.log(`  ↪ Redirect → ${res.headers.location}`);
-                return tryFetch(res.headers.location, redirects + 1).then(resolve).catch(reject);
+
+            // Check if the downloaded file is actually HTML (bot block)
+            const buf = Buffer.alloc(1024);
+            const fd = fs.openSync(tmpPath, 'r');
+            fs.readSync(fd, buf, 0, 1024, 0);
+            fs.closeSync(fd);
+
+            if (buf.toString('utf8').toLowerCase().includes('<!doctype html>')) {
+                fs.unlinkSync(tmpPath);
+                return reject(new Error('DOL server returned HTML (likely bot protection redirect) instead of the actual file.'));
             }
-            if (res.statusCode === 200) {
-                const contentType = res.headers['content-type'] || '';
-                if (contentType.includes('text/html')) {
-                    res.destroy();
-                    return reject(new Error('DOL server returned HTML (likely bot protection redirect) instead of the actual file.'));
-                }
-                return resolve(res);
-            }
-            res.destroy();
-            reject(new Error(`HTTP ${res.statusCode}`));
-        }).on('error', reject);
+
+            resolve({ tmpPath, url });
+        });
     });
 }
 
@@ -122,9 +127,9 @@ async function downloadFirstWorking(candidates) {
     for (const url of candidates) {
         process.stdout.write(`  Trying: ${url} ... `);
         try {
-            const res = await tryFetch(url);
+            const { tmpPath } = await tryFetch(url);
             console.log('✅  Found!');
-            return { res, url };
+            return { tmpPath, url };
         } catch (e) {
             console.log(`❌  ${e.message}`);
         }
@@ -258,20 +263,19 @@ async function main() {
         process.exit(1);
     }
 
-    const { res, url } = found;
+    const { tmpPath, url } = found;
     let stats;
 
     if (url.endsWith('.xlsx')) {
-        // XLSX: buffer to temp file first, then parse
-        const tmpPath = path.join(__dirname, `_lca_tmp_${Date.now()}.xlsx`);
-        console.log(`\n📥  Downloading XLSX to temp file...`);
-        await streamToFile(res, tmpPath);
-        console.log(`   ✅  Downloaded`);
+        console.log(`\n📥  Parsing downloaded XLSX file...`);
         stats = await processXlsx(tmpPath);
         fs.unlinkSync(tmpPath);
     } else {
         console.log('\n⚙️  Streaming and parsing CSV...\n');
+        // Convert the file path back to a readable stream for CSV processing
+        const res = fs.createReadStream(tmpPath);
         stats = await processCsv(res, url);
+        fs.unlinkSync(tmpPath);
     }
 
     console.log(`\n\n🎉  Sync complete!`);
