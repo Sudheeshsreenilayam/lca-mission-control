@@ -87,39 +87,34 @@ function buildUrlCandidates(year, quarter) {
 }
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
-function tryFetch(url) {
+function tryFetch(url, redirects = 0) {
     return new Promise((resolve, reject) => {
-        // We use curl instead of Node's http client because DOL's bot protection
-        // aggressively fingerprints Node.js TLS/HTTP signatures and serves HTML.
-        // curl with a forged User-Agent bypasses this on most systems (including Actions).
-        const { exec } = require('child_process');
-        const tmpPath = path.join(__dirname, `_curl_tmp_${Date.now()}.bin`);
-
-        // Follow redirects (-L), silent (-s), fail on HTTP errors (-f), set output (-o)
-        const cmd = `curl -s -f -L -o "${tmpPath}" ` +
-            `-A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36" ` +
-            `-e "https://www.dol.gov/agencies/eta/foreign-labor/performance" ` +
-            `"${url}"`;
-
-        exec(cmd, (error) => {
-            if (error) {
-                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-                return reject(new Error(`curl failed: ${error.message}`));
+        if (redirects > 5) return reject(new Error('Too many redirects'));
+        const client = url.startsWith('https') ? https : http;
+        const options = {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+                'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,application/octet-stream,*/*',
+                'Accept-Language': 'en-US,en;q=0.9',
+                'Referer': 'https://www.dol.gov/agencies/eta/foreign-labor/performance',
             }
-
-            // Check if the downloaded file is actually HTML (bot block)
-            const buf = Buffer.alloc(1024);
-            const fd = fs.openSync(tmpPath, 'r');
-            fs.readSync(fd, buf, 0, 1024, 0);
-            fs.closeSync(fd);
-
-            if (buf.toString('utf8').toLowerCase().includes('<!doctype html>')) {
-                fs.unlinkSync(tmpPath);
-                return reject(new Error('DOL server returned HTML (likely bot protection redirect) instead of the actual file.'));
+        };
+        client.get(url, options, res => {
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                console.log(`  ↪ Redirect → ${res.headers.location}`);
+                return tryFetch(res.headers.location, redirects + 1).then(resolve).catch(reject);
             }
-
-            resolve({ tmpPath, url });
-        });
+            if (res.statusCode === 200) {
+                const contentType = res.headers['content-type'] || '';
+                if (contentType.includes('text/html')) {
+                    res.destroy();
+                    return reject(new Error('DOL server returned HTML (likely bot protection redirect) instead of the actual file.'));
+                }
+                return resolve(res);
+            }
+            res.destroy();
+            reject(new Error(`HTTP ${res.statusCode}`));
+        }).on('error', reject);
     });
 }
 
@@ -127,9 +122,9 @@ async function downloadFirstWorking(candidates) {
     for (const url of candidates) {
         process.stdout.write(`  Trying: ${url} ... `);
         try {
-            const { tmpPath } = await tryFetch(url);
+            const res = await tryFetch(url);
             console.log('✅  Found!');
-            return { tmpPath, url };
+            return { res, url };
         } catch (e) {
             console.log(`❌  ${e.message}`);
         }
@@ -166,8 +161,10 @@ function mapRow(row) {
         visa_class: row['VISA_CLASS']?.trim() || null,
         case_status: row['CASE_STATUS']?.trim() || null,
         decision_date: row['DECISION_DATE']?.trim() || null,
-        poc_email: row['CONTACT_EMAIL']?.trim() || null,
-        poc_phone_number: row['CONTACT_PHONE_NUMBER']?.trim() || null,
+        poc_email: row['CONTACT_EMAIL']?.trim()
+            || row['EMPLOYER_POC_EMAIL']?.trim() || null,
+        poc_phone_number: row['CONTACT_PHONE_NUMBER']?.trim()
+            || row['EMPLOYER_PHONE']?.trim() || null,
         willful_violator: (row['WILLFUL_VIOLATOR'] || 'N').trim().toUpperCase(),
     };
 }
@@ -202,7 +199,9 @@ async function processXlsx(filePath) {
         totalRows++;
         const mapped = mapRow(row);
         if (!mapped.case_number || !mapped.job_title || !mapped.employer_name) { totalSkipped++; continue; }
-        if (mapped.case_status?.toLowerCase() !== 'certified') { totalSkipped++; continue; }
+
+        const status = mapped.case_status?.toLowerCase();
+        if (status !== 'certified' && status !== 'certified - withdrawn') { totalSkipped++; continue; }
 
         batch.push(mapped);
         if (batch.length >= BATCH_SIZE) {
@@ -217,7 +216,7 @@ async function processXlsx(filePath) {
 
 // ─── Process CSV / GZ ────────────────────────────────────────────────────────
 async function processCsv(res, url) {
-    const isGzip = url.endsWith('.gz') || res.headers['content-encoding'] === 'gzip';
+    const isGzip = url.endsWith('.gz') || res?.headers?.['content-encoding'] === 'gzip';
     const stream = isGzip ? res.pipe(createGunzip()) : res;
 
     const parser = stream.pipe(parse({
@@ -249,6 +248,34 @@ async function processCsv(res, url) {
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 async function main() {
+    // ─── Direct File Import Override ───
+    const fileArgIndex = process.argv.indexOf('--file');
+    if (fileArgIndex !== -1 && process.argv[fileArgIndex + 1]) {
+        const filePath = path.resolve(process.argv[fileArgIndex + 1]);
+        if (!fs.existsSync(filePath)) {
+            console.error(`❌  File not found: ${filePath}`);
+            process.exit(1);
+        }
+
+        console.log(`\n🚀  LCA Sync — direct local file import`);
+        console.log(`📥  File: ${filePath}\n`);
+
+        let stats;
+        if (filePath.endsWith('.xlsx')) {
+            stats = await processXlsx(filePath);
+        } else {
+            console.log('\n⚙️  Streaming and parsing CSV...\n');
+            const res = fs.createReadStream(filePath);
+            stats = await processCsv(res, 'local.csv');
+        }
+
+        console.log(`\n\n🎉  Sync complete!`);
+        console.log(`   Total rows read  : ${stats.totalRows.toLocaleString()}`);
+        console.log(`   Inserted/updated : ${stats.totalInserted.toLocaleString()}`);
+        console.log(`   Skipped          : ${stats.totalSkipped.toLocaleString()}`);
+        return;
+    }
+
     const { year, quarter } = getMostRecentPublishedQuarter();
     const candidates = buildUrlCandidates(year, quarter);
 
@@ -263,19 +290,20 @@ async function main() {
         process.exit(1);
     }
 
-    const { tmpPath, url } = found;
+    const { res, url } = found;
     let stats;
 
     if (url.endsWith('.xlsx')) {
-        console.log(`\n📥  Parsing downloaded XLSX file...`);
+        // XLSX: buffer to temp file first, then parse
+        const tmpPath = path.join(__dirname, `_lca_tmp_${Date.now()}.xlsx`);
+        console.log(`\n📥  Downloading XLSX to temp file...`);
+        await streamToFile(res, tmpPath);
+        console.log(`   ✅  Downloaded`);
         stats = await processXlsx(tmpPath);
         fs.unlinkSync(tmpPath);
     } else {
         console.log('\n⚙️  Streaming and parsing CSV...\n');
-        // Convert the file path back to a readable stream for CSV processing
-        const res = fs.createReadStream(tmpPath);
         stats = await processCsv(res, url);
-        fs.unlinkSync(tmpPath);
     }
 
     console.log(`\n\n🎉  Sync complete!`);
