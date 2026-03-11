@@ -4,6 +4,7 @@ import { OPTClock } from '@/components/OPTClock';
 import { WageBenchmarker } from '@/components/WageBenchmarker';
 import { OutreachCRM } from '@/components/OutreachCRM';
 import { HeroHeader } from '@/components/HeroHeader';
+import { DashboardTabs } from '@/components/DashboardTabs';
 
 export default async function Home() {
     const supabase = await createClient();
@@ -27,9 +28,9 @@ export default async function Home() {
                     <WageBenchmarker />
                 </div>
 
-                <div className="h-[600px] mt-8 relative z-10 w-full mb-8">
+                <DashboardTabs>
                     <LCATable />
-                </div>
+                </DashboardTabs>
 
             </div>
 
