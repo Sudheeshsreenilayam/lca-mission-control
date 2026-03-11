@@ -60,9 +60,9 @@ def is_us_location(loc_str: str) -> bool:
     return any(ind in loc for ind in us_indicators) or bool(re.search(us_state_pattern, loc_str.upper()))
 
 def get_greenhouse_jobs(token):
-    res = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true", timeout=10)
-    if res.status_code != 200: return []
     try:
+        res = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true", timeout=10)
+        if res.status_code != 200: return []
         jobs = res.json().get('jobs', [])
         parsed_jobs = []
         now = datetime.now(timezone.utc)
@@ -89,13 +89,15 @@ def get_greenhouse_jobs(token):
         if parsed_jobs:
             print(f"    [Greenhouse] Found {len(parsed_jobs)} < 48hr jobs for '{token}'")
         return parsed_jobs
+    except requests.exceptions.Timeout:
+        return []
     except Exception as e:
         return []
 
 def get_lever_jobs(token):
-    res = requests.get(f"https://api.lever.co/v0/postings/{token}", timeout=10)
-    if res.status_code != 200: return []
     try:
+        res = requests.get(f"https://api.lever.co/v0/postings/{token}", timeout=10)
+        if res.status_code != 200: return []
         jobs = res.json()
         parsed_jobs = []
         now = datetime.now(timezone.utc)
@@ -122,6 +124,8 @@ def get_lever_jobs(token):
         if parsed_jobs:
             print(f"    [Lever] Found {len(parsed_jobs)} < 48hr jobs for '{token}'")
         return parsed_jobs
+    except requests.exceptions.Timeout:
+        return []
     except Exception as e:
         return []
 
