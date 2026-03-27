@@ -20,7 +20,7 @@ if not url or not key:
 else:
     supabase: Client = create_client(url, key)
 
-def get_top_employer_tokens(limit=2500):
+def get_top_employer_tokens(limit=5000):
     """Fetch top H-1B sponsoring companies from database and convert to ATS tokens"""
     if not supabase: return []
     try:
@@ -58,6 +58,43 @@ def is_us_location(loc_str: str) -> bool:
     us_state_pattern = r',\s*[A-Z]{2}(\s|$)'
     
     return any(ind in loc for ind in us_indicators) or bool(re.search(us_state_pattern, loc_str.upper()))
+
+
+def get_tokens_from_ddg(query: str):
+    """Dynamically discover Greenhouse and Lever boards via DuckDuckGo"""
+    tokens = set()
+    headers = {'User-Agent': 'Mozilla/5.0'}
+    
+    # Search targets
+    targets = [
+        f'site:boards.greenhouse.io "{query}"',
+        f'site:lever.co "{query}"'
+    ]
+    
+    for t_query in targets:
+        try:
+            # Note: Using a simple HTML search endpoint or similar. 
+            # For robustness in this environment, we'll use the DuckDuckGo HTML or Lite version if possible, 
+            # but since we are in a script, we'll try a basic request.
+            # However, DDG often blocks simple requests. We will attempt a few common patterns.
+            url = f"https://duckduckgo.com/html/?q={t_query}"
+            res = requests.get(url, headers=headers, timeout=10)
+            if res.status_code == 200:
+                # Extract tokens using regex from the URLs in the search results
+                # Greenhouse: boards.greenhouse.io/token
+                # Lever: jobs.lever.co/token
+                gh_tokens = re.findall(r'boards\.greenhouse\.io/([^/?#"\s>]+)', res.text)
+                lv_tokens = re.findall(r'lever\.co/([^/?#"\s>]+)', res.text)
+                
+                for t in gh_tokens + lv_tokens:
+                    if t and t not in ['embed', 'js', 'css']:
+                        tokens.add(t.lower())
+                
+            time.sleep(1) # Be nice to DDG
+        except Exception as e:
+            print(f"DDG Search Error for '{t_query}': {e}")
+            
+    return list(tokens)
 
 def get_greenhouse_jobs(token):
     try:
@@ -153,12 +190,39 @@ def get_active_queries():
     """Fetch active search queries and their target states."""
     if not supabase: return []
     try:
-        res = supabase.table("scraper_queries").select("search_query, target_state").execute()
+        res = supabase.table("scraper_queries").select("search_query, target_state").eq("is_active", True).execute()
         return res.data if res.data else []
+
     except Exception as e:
         print(f"Error fetching queries: {e}")
         return []
 
+def prune_unrelated_leads(active_queries):
+    """Remove leads that don't match any active search queries."""
+    if not supabase or not active_queries: return
+    try:
+        # Fetch all current leads
+        res = supabase.table("realtime_job_leads").select("apply_url, job_title").execute()
+        if not res.data: return
+
+        to_delete = []
+        for lead in res.data:
+            match = False
+            for q in active_queries:
+                if q["search_query"].lower() in lead["job_title"].lower():
+                    match = True
+                    break
+            if not match:
+                to_delete.append(lead["apply_url"])
+
+        if to_delete:
+            # Supabase delete in chunks to avoid URL length issues
+            for i in range(0, len(to_delete), 50):
+                chunk = to_delete[i:i+50]
+                supabase.table("realtime_job_leads").delete().in_("apply_url", chunk).execute()
+            print(f"Pruned {len(to_delete)} unrelated leads.")
+    except Exception as e:
+        print(f"Pruning Error: {e}")
 def cleanup_old_leads():
     """Delete leads older than 48 hours."""
     if not supabase: return
@@ -169,31 +233,38 @@ def cleanup_old_leads():
     except Exception as e:
         print(f"Cleanup Error: {e}")
 
+
 def run_scraper_cycle():
-    print(f"\n--- Starting Scraper Cycle V2: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
+    print(f"\n--- Starting Scraper Cycle V2.1: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
     
     cleanup_old_leads()
     
     user_queries = get_active_queries()
-    
-    print("\nPhase 1: Mass Discovery & Fetching")
     if not user_queries:
-        print("No active queries found. Skipping discovery phase.")
+        print("No active queries found. Skipping cycle.")
         return
 
-    # To avoid overloading memory, we will find jobs across all tokens, 
-    # check queries immediately, and collect matches.
-    all_jobs = []
+    prune_unrelated_leads(user_queries)
     
-    print("  Fetching top H-1B employers...")
-    company_tokens = get_top_employer_tokens(limit=2500)
+    print("\nPhase 1: Dynamic Discovery & Token Acquisition")
+    discovered_tokens = set()
+    for q_obj in user_queries:
+        query = q_obj["search_query"]
+        print(f"  Searching for new boards for: '{query}'...")
+        new_tokens = get_tokens_from_ddg(query)
+        discovered_tokens.update(new_tokens)
+        print(f"    Discovered {len(new_tokens)} boards via DDG.")
+
+    print("  Fetching top H-1B sponsors...")
+    sponsor_tokens = get_top_employer_tokens(limit=5000)
     
     # Also check common tech giants
     tech_giants = ["stripe", "airbnb", "plaid", "openai", "uber", "lyft", "pinterest", "robinhood", "netflix", "meta", "google", "amazon", "microsoft"]
-    all_tokens = list(set(company_tokens + tech_giants))
+    all_tokens = list(set(sponsor_tokens + tech_giants + list(discovered_tokens)))
     
-    print(f"  Beginning ATS scan for {len(all_tokens)} company tokens...")
+    print(f"  Beginning ATS scan for {len(all_tokens)} unique boards...")
 
+    all_jobs = []
     for idx, t in enumerate(all_tokens):
         if idx > 0 and idx % 50 == 0:
             print(f"  Progress: Scanned {idx}/{len(all_tokens)} companies... Matches collected: {len(all_jobs)}")
