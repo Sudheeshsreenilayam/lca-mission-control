@@ -1,0 +1,62 @@
+﻿diff --git a/next.config.ts b/next.config.ts
+index f40a6f9..83d8424 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -1,9 +1,6 @@
+ import type { NextConfig } from "next";
+ 
+ const nextConfig: NextConfig = {
+-  eslint: {
+-    ignoreDuringBuilds: true,
+-  },
+   typescript: {
+     ignoreBuildErrors: true,
+   },
+diff --git a/scripts/sync-lca.js b/scripts/sync-lca.js
+index 4ab7ae6..61d23e7 100644
+--- a/scripts/sync-lca.js
++++ b/scripts/sync-lca.js
+@@ -173,7 +173,7 @@ function mapRow(row) {
+ async function upsertBatch(batch, totalInserted, totalRows) {
+     const { error } = await supabase
+         .from('lca_records')
+-        .upsert(batch, { onConflict: 'case_number', ignoreDuplicates: true });
++        .upsert(batch, { onConflict: 'case_number', ignoreDuplicates: false });
+     if (error) console.error(`\nΓÜá∩╕Å  Batch error at row ${totalRows}:`, error.message);
+     else return totalInserted + batch.length;
+     return totalInserted;
+@@ -233,7 +233,9 @@ async function processCsv(res, url) {
+         totalRows++;
+         const mapped = mapRow(row);
+         if (!mapped.case_number || !mapped.job_title || !mapped.employer_name) { totalSkipped++; continue; }
+-        if (mapped.case_status?.toLowerCase() !== 'certified') { totalSkipped++; continue; }
++
++        const status = mapped.case_status?.toLowerCase();
++        if (status !== 'certified' && status !== 'certified - withdrawn') { totalSkipped++; continue; }
+ 
+         batch.push(mapped);
+         if (batch.length >= BATCH_SIZE) {
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index e01232e..273f4d3 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -4,6 +4,7 @@ import { OPTClock } from '@/components/OPTClock';
+ import { WageBenchmarker } from '@/components/WageBenchmarker';
+ import { OutreachCRM } from '@/components/OutreachCRM';
+ import { HeroHeader } from '@/components/HeroHeader';
++import { DashboardTabs } from '@/components/DashboardTabs';
+ 
+ export default async function Home() {
+     const supabase = await createClient();
+@@ -27,9 +28,9 @@ export default async function Home() {
+                     <WageBenchmarker />
+                 </div>
+ 
+-                <div className="h-[600px] mt-8 relative z-10 w-full mb-8">
++                <DashboardTabs>
+                     <LCATable />
+-                </div>
++                </DashboardTabs>
+ 
+             </div>
+ 

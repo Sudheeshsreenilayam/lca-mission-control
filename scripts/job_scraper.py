@@ -1,0 +1,265 @@
+import os
+import re
+import time
+import argparse
+import requests
+from datetime import datetime, timedelta, timezone
+from dotenv import load_dotenv
+from supabase import create_client, Client
+
+# Load environment variables
+load_dotenv(dotenv_path=".env.local")
+
+url: str = os.getenv("NEXT_PUBLIC_SUPABASE_URL")
+key: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY") # Use service role for backend operations
+
+# Determine if we have valid supabase credentials
+if not url or not key:
+    print("WARNING: NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not found in .env.local")
+    supabase: Client = None
+else:
+    supabase: Client = create_client(url, key)
+
+def get_top_employer_tokens(limit=2000):
+    """Fetch top H-1B sponsoring companies from database and convert to ATS tokens"""
+    if not supabase: return []
+    try:
+        # Fetch top employers
+        res = supabase.table("employer_metadata").select("employer_name").order("total_h1b_approvals", desc=True).limit(limit).execute()
+        tokens = set()
+        
+        for row in res.data:
+            name = row.get("employer_name")
+            if not name: continue
+            
+            # Format to token: lower case, replace spaces with hyphen, remove punctuation
+            clean_name = re.sub(r'[^\w\s-]', '', name.lower().replace('.', '')).strip()
+            dashed = re.sub(r'[\s]+', '-', clean_name)
+            
+            if dashed:
+                tokens.add(dashed)
+                # Also add the first word as a token for ATS URLs (e.g. "amazon-web-services" -> "amazon")
+                first_word = clean_name.split()[0]
+                if len(first_word) > 2:
+                    tokens.add(first_word)
+        
+        print(f"Generated {len(tokens)} unique company tokens from Supabase.")
+        return list(tokens)
+    except Exception as e:
+        print(f"Error fetching top employers: {e}")
+        return []
+
+def is_us_location(loc_str: str) -> bool:
+    """Detect if a location string points to the United States."""
+    if not loc_str: return False
+    loc = loc_str.lower()
+    us_indicators = ['usa', 'united states', 'remote', 'us based']
+    # Check for US state codes (e.g., ", CA", ", NY")
+    us_state_pattern = r',\s*[A-Z]{2}(\s|$)'
+    
+    return any(ind in loc for ind in us_indicators) or bool(re.search(us_state_pattern, loc_str.upper()))
+
+def get_greenhouse_jobs(token):
+    res = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true")
+    if res.status_code != 200: return []
+    try:
+        jobs = res.json().get('jobs', [])
+        parsed_jobs = []
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(hours=48)
+
+        for j in jobs:
+            loc = j.get('location', {}).get('name', 'Remote')
+            if not is_us_location(loc): continue
+
+            updated_at_str = j.get('updated_at')
+            updated_at = datetime.fromisoformat(updated_at_str.replace('Z', '+00:00')) if updated_at_str else None
+            
+            if updated_at and updated_at < cutoff:
+                continue
+
+            parsed_jobs.append({
+                "job_title": j.get('title'),
+                "company_name": token.replace('-', ' ').title(),
+                "location": loc,
+                "apply_url": j.get('absolute_url'),
+                "meets_wage_level": True,
+                "posted_at": updated_at.isoformat() if updated_at else None
+            })
+        if parsed_jobs:
+            print(f"    [Greenhouse] Found {len(parsed_jobs)} < 48hr jobs for '{token}'")
+        return parsed_jobs
+    except Exception as e:
+        return []
+
+def get_lever_jobs(token):
+    res = requests.get(f"https://api.lever.co/v0/postings/{token}")
+    if res.status_code != 200: return []
+    try:
+        jobs = res.json()
+        parsed_jobs = []
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(hours=48)
+
+        for j in jobs:
+            loc = j.get('categories', {}).get('location', 'Remote')
+            if not is_us_location(loc): continue
+
+            created_at_ms = j.get('createdAt')
+            created_at = datetime.fromtimestamp(created_at_ms / 1000.0, tz=timezone.utc) if created_at_ms else None
+            
+            if created_at and created_at < cutoff:
+                continue
+
+            parsed_jobs.append({
+                "job_title": j.get('text'),
+                "company_name": token.replace('-', ' ').title(),
+                "location": loc,
+                "apply_url": j.get('hostedUrl'),
+                "meets_wage_level": True,
+                "posted_at": created_at.isoformat() if created_at else None
+            })
+        if parsed_jobs:
+            print(f"    [Lever] Found {len(parsed_jobs)} < 48hr jobs for '{token}'")
+        return parsed_jobs
+    except Exception as e:
+        return []
+
+def get_company_approvals(company_name: str) -> int:
+    """Check lca_records for the number of past approvals."""
+    if not supabase: return 0
+    try:
+        company_query = company_name.split()[0].upper()
+        res = supabase.table("lca_records").select("case_status", count="exact").ilike("employer_name", f"%{company_query}%").execute()
+        return res.count if res.count else 0
+    except Exception as e:
+        return 0
+
+def calculate_sponsorship_score(approvals: int) -> float:
+    """Calculate sponsorship match score % based on exact match logic."""
+    if approvals > 100:
+        return 99.0
+    elif approvals > 10:
+        return 85.0
+    elif approvals > 0:
+        return 50.0
+    return 10.0
+
+def get_active_queries():
+    """Fetch active search queries and their target states."""
+    if not supabase: return []
+    try:
+        res = supabase.table("scraper_queries").select("search_query, target_state").execute()
+        return res.data if res.data else []
+    except Exception as e:
+        print(f"Error fetching queries: {e}")
+        return []
+
+def cleanup_old_leads():
+    """Delete leads older than 48 hours."""
+    if not supabase: return
+    try:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
+        supabase.table("realtime_job_leads").delete().lt("posted_at", cutoff).execute()
+        print("Cleaned up leads older than 48 hours.")
+    except Exception as e:
+        print(f"Cleanup Error: {e}")
+
+def run_scraper_cycle():
+    print(f"\n--- Starting Scraper Cycle: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
+    
+    cleanup_old_leads()
+    
+    user_queries = get_active_queries()
+    
+    print("\nPhase 1: Mass Discovery & Fetching")
+    if not user_queries:
+        print("No active queries found. Skipping discovery phase.")
+        return
+
+    # To avoid overloading memory, we will find jobs across all tokens, 
+    # check queries immediately, and collect matches.
+    all_jobs = []
+    
+    print("  Fetching top H-1B employers...")
+    company_tokens = get_top_employer_tokens(limit=2000)
+    
+    # Also check common tech giants
+    tech_giants = ["stripe", "airbnb", "plaid", "openai", "uber", "lyft", "pinterest", "robinhood", "netflix", "meta", "google", "amazon", "microsoft"]
+    all_tokens = list(set(company_tokens + tech_giants))
+    
+    print(f"  Beginning ATS scan for {len(all_tokens)} company tokens...")
+
+    for idx, t in enumerate(all_tokens):
+        if idx > 0 and idx % 50 == 0:
+            print(f"  Progress: Scanned {idx}/{len(all_tokens)} companies... Matches collected: {len(all_jobs)}")
+            
+        gh_jobs = get_greenhouse_jobs(t)
+        for j in gh_jobs:
+            for q_obj in user_queries:
+                if q_obj["search_query"].lower() in j["job_title"].lower():
+                    target_state = q_obj.get("target_state")
+                    if not target_state or f", {target_state}" in j["location"].upper() or f" {target_state} " in j["location"].upper():
+                        all_jobs.append(j)
+                        break
+                        
+        lv_jobs = get_lever_jobs(t)
+        for j in lv_jobs:
+            for q_obj in user_queries:
+                if q_obj["search_query"].lower() in j["job_title"].lower():
+                    target_state = q_obj.get("target_state")
+                    if not target_state or f", {target_state}" in j["location"].upper() or f" {target_state} " in j["location"].upper():
+                        all_jobs.append(j)
+                        break
+                        
+        time.sleep(0.1) # Small rate limit prevention
+
+    print(f"Found {len(all_jobs)} total candidates matching user queries.")
+
+    if not all_jobs:
+        print("No new jobs found matching criteria.")
+        return
+
+    print("\nPhase 2: Save New Jobs")
+    upserted_count = 0
+    
+    for job in all_jobs:
+        approvals = get_company_approvals(job["company_name"])
+        job["sponsorship_match_score"] = calculate_sponsorship_score(approvals)
+        job["is_everify_confirmed"] = False
+        
+        if supabase:
+            try:
+                res = supabase.table("realtime_job_leads").upsert(job, on_conflict="apply_url").execute()
+                if res.data: upserted_count += 1
+            except Exception as e:
+                pass
+                
+    print(f"Cycle Completed! Added/Updated {upserted_count} fresh jobs.")
+    print(f"--- Sleeping for 48 Hours ---\n")
+
+def main():
+    parser = argparse.ArgumentParser(description="Job Scraper for LCA Mission Control")
+    parser.add_argument("--single-run", action="store_true", help="Run once and exit")
+    args = parser.parse_args()
+
+    if args.single_run:
+        try:
+            run_scraper_cycle()
+            print("Single run completed successfully.")
+        except Exception as e:
+            print(f"CRITICAL ERROR in single run: {e}")
+            exit(1)
+        return
+
+    while True:
+        try:
+            run_scraper_cycle()
+        except Exception as e:
+            print(f"CRITICAL ERROR in cycle: {e}")
+        
+        # Sleep for 48 hours (172800 seconds)
+        time.sleep(172800)
+
+if __name__ == "__main__":
+    main()

@@ -108,15 +108,23 @@ export function LCATable() {
         const metaMap = new Map<string, { is_cap_exempt: boolean; total_h1b_approvals: number }>();
         metaData?.forEach(m => metaMap.set(normalize(m.employer_name), m));
 
+        // Helper for batching requests
+        const chunkArray = <T,>(arr: T[], size: number): T[][] =>
+            Array.from({ length: Math.ceil(arr.length / size) }, (v, i) =>
+                arr.slice(i * size, i * size + size)
+            );
+
         // 2. Sponsor Scorecard: LCA filing counts
         const countsByEmployer: Record<string, number> = {};
-        await Promise.all(uniqueEmployers.map(async (empName) => {
-            const { count } = await supabase
-                .from('lca_records')
-                .select('*', { count: 'exact', head: true })
-                .eq('employer_name', empName);
-            countsByEmployer[empName] = count || 0;
-        }));
+        for (const chunk of chunkArray(uniqueEmployers, 25)) {
+            await Promise.all(chunk.map(async (empName) => {
+                const { count } = await supabase
+                    .from('lca_records')
+                    .select('*', { count: 'exact', head: true })
+                    .eq('employer_name', empName);
+                countsByEmployer[empName] = count || 0;
+            }));
+        }
 
         // 3. Vendor Placement Insight: for employers with end_clients, check placement volume
         const vendorPairs = records
@@ -126,16 +134,18 @@ export function LCATable() {
         const uniquePairs = [...new Map(vendorPairs.map(p => [`${p.employer}|${p.client}`, p])).values()];
 
         const vendorInsights: Record<string, { count: number; client: string }> = {};
-        await Promise.all(uniquePairs.map(async (pair) => {
-            const { count } = await supabase
-                .from('lca_records')
-                .select('*', { count: 'exact', head: true })
-                .eq('employer_name', pair.employer)
-                .eq('end_client_name', pair.client);
-            if ((count || 0) > 1) {
-                vendorInsights[pair.employer] = { count: count || 0, client: pair.client };
-            }
-        }));
+        for (const chunk of chunkArray(uniquePairs, 25)) {
+            await Promise.all(chunk.map(async (pair) => {
+                const { count } = await supabase
+                    .from('lca_records')
+                    .select('*', { count: 'exact', head: true })
+                    .eq('employer_name', pair.employer)
+                    .eq('end_client_name', pair.client);
+                if ((count || 0) > 1) {
+                    vendorInsights[pair.employer] = { count: count || 0, client: pair.client };
+                }
+            }));
+        }
 
         // 4. Debarred employer lookup
         const { data: debarredData } = await supabase

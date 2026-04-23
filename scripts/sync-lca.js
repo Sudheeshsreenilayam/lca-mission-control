@@ -173,7 +173,7 @@ function mapRow(row) {
 async function upsertBatch(batch, totalInserted, totalRows) {
     const { error } = await supabase
         .from('lca_records')
-        .upsert(batch, { onConflict: 'case_number', ignoreDuplicates: true });
+        .upsert(batch, { onConflict: 'case_number', ignoreDuplicates: false });
     if (error) console.error(`\n⚠️  Batch error at row ${totalRows}:`, error.message);
     else return totalInserted + batch.length;
     return totalInserted;
@@ -233,7 +233,9 @@ async function processCsv(res, url) {
         totalRows++;
         const mapped = mapRow(row);
         if (!mapped.case_number || !mapped.job_title || !mapped.employer_name) { totalSkipped++; continue; }
-        if (mapped.case_status?.toLowerCase() !== 'certified') { totalSkipped++; continue; }
+
+        const status = mapped.case_status?.toLowerCase();
+        if (status !== 'certified' && status !== 'certified - withdrawn') { totalSkipped++; continue; }
 
         batch.push(mapped);
         if (batch.length >= BATCH_SIZE) {

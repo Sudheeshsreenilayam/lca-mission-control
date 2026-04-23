@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { ShieldCheck, ShieldAlert, ArrowUpRight, Building2, MapPin, Zap, Plus, Trash2, Search, Loader2, RefreshCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -49,46 +49,7 @@ export function LiveLeads() {
 
     const supabase = createClient();
 
-    useEffect(() => {
-        fetchLeads();
-        fetchQueries();
-
-        // Subscribe to realtime changes
-        const leadsChannel = supabase
-            .channel('leads-changes')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'realtime_job_leads' }, () => {
-                fetchLeads(); // Refresh on any change (including reset)
-            })
-            .subscribe();
-
-        const queriesChannel = supabase
-            .channel('queries-changes')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'scraper_queries' }, () => {
-                fetchQueries();
-            })
-            .subscribe();
-
-        return () => {
-            supabase.removeChannel(leadsChannel);
-            supabase.removeChannel(queriesChannel);
-        };
-    }, []);
-
-    const getTimeAgo = (dateStr: string) => {
-        if (!dateStr) return 'Recently';
-        const posted = new Date(dateStr);
-        const now = new Date();
-        const diffMs = now.getTime() - posted.getTime();
-        const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-
-        if (diffHrs < 1) {
-            const diffMins = Math.floor(diffMs / (1000 * 60));
-            return `${diffMins}m ago`;
-        }
-        return `${diffHrs}h ago`;
-    };
-
-    const fetchLeads = async () => {
+    const fetchLeads = useCallback(async () => {
         try {
             const { data, error } = await supabase
                 .from('realtime_job_leads')
@@ -102,9 +63,9 @@ export function LiveLeads() {
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [supabase]);
 
-    const fetchQueries = async () => {
+    const fetchQueries = useCallback(async () => {
         try {
             const { data, error } = await supabase
                 .from('scraper_queries')
@@ -115,6 +76,20 @@ export function LiveLeads() {
         } catch (error) {
             console.error('Error fetching queries:', error);
         }
+    }, [supabase]);
+
+    const getTimeAgo = (dateStr: string) => {
+        if (!dateStr) return 'Recently';
+        const posted = new Date(dateStr);
+        const now = new Date();
+        const diffMs = now.getTime() - posted.getTime();
+        const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
+
+        if (diffHrs < 1) {
+            const diffMins = Math.floor(diffMs / (1000 * 60));
+            return `${diffMins}m ago`;
+        }
+        return `${diffHrs}h ago`;
     };
 
     const addQuery = async () => {
@@ -158,7 +133,7 @@ export function LiveLeads() {
         }
     };
 
-    const triggerScrape = async () => {
+    const triggerScrape = useCallback(async () => {
         if (isScraping) return;
         setIsScraping(true);
         try {
@@ -170,7 +145,40 @@ export function LiveLeads() {
         } finally {
             setIsScraping(false);
         }
-    };
+    }, [isScraping, fetchLeads]);
+
+    useEffect(() => {
+        fetchLeads();
+        fetchQueries();
+
+        // Subscribe to realtime changes
+        const leadsChannel = supabase
+            .channel('leads-changes')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'realtime_job_leads' }, () => {
+                fetchLeads(); // Refresh on any change (including reset)
+            })
+            .subscribe();
+
+        const queriesChannel = supabase
+            .channel('queries-changes')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'scraper_queries' }, () => {
+                fetchQueries();
+            })
+            .subscribe();
+
+        const sessionScrapeKey = 'lca-initial-scrape-done';
+        const hasScrapedThisSession = sessionStorage.getItem(sessionScrapeKey);
+
+        if (!hasScrapedThisSession) {
+            triggerScrape();
+            sessionStorage.setItem(sessionScrapeKey, 'true');
+        }
+
+        return () => {
+            supabase.removeChannel(leadsChannel);
+            supabase.removeChannel(queriesChannel);
+        };
+    }, [fetchLeads, fetchQueries, triggerScrape, supabase]);
     const filteredLeads = useMemo(() => {
         return leads.filter(lead => {
             const matchesSearch =
@@ -243,14 +251,13 @@ export function LiveLeads() {
                         <Search className="w-5 h-5 text-indigo-400" />
                         <h3 className="text-lg font-bold text-white">Advanced Intelligence Engine</h3>
                     </div>
-                    <span className="text-[10px] uppercase font-bold text-indigo-400 bg-indigo-500/10 px-2 py-1 rounded">
-                        Updated Hourly
+                    <span className="text-[10px] uppercase font-bold text-amber-400 bg-amber-500/10 px-2 py-1 rounded border border-amber-500/20">
+                        Manual Update Only
                     </span>
                 </div>
 
                 <p className="text-sm text-neutral-400 mb-6 font-medium">
-                    Customize your job search criteria. Your keywords are searched for every hour.
-                    New leads will appear in the feed below.
+                    Customize your job search criteria. Click 'Scrape Jobs Now' to refresh the feed with the latest roles matching your keywords.
                 </p>
 
                 <div className="flex flex-wrap gap-2 mb-6 min-h-[46px]">
