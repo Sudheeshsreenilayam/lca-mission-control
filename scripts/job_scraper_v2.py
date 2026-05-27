@@ -3,6 +3,7 @@ import re
 import time
 import argparse
 import requests
+import concurrent.futures
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from supabase import create_client, Client
@@ -38,10 +39,6 @@ def get_top_employer_tokens(limit=5000):
             
             if dashed:
                 tokens.add(dashed)
-                # Also add the first word as a token for ATS URLs (e.g. "amazon-web-services" -> "amazon")
-                first_word = clean_name.split()[0]
-                if len(first_word) > 2:
-                    tokens.add(first_word)
         
         print(f"Generated {len(tokens)} unique company tokens from Supabase.")
         return list(tokens)
@@ -166,13 +163,19 @@ def get_lever_jobs(token):
     except Exception as e:
         return []
 
+APPROVALS_CACHE = {}
+
 def get_company_approvals(company_name: str) -> int:
     """Check lca_records for the number of past approvals."""
     if not supabase: return 0
+    company_query = company_name.split()[0].upper()
+    if company_query in APPROVALS_CACHE:
+        return APPROVALS_CACHE[company_query]
     try:
-        company_query = company_name.split()[0].upper()
         res = supabase.table("lca_records").select("case_status", count="exact").ilike("employer_name", f"%{company_query}%").execute()
-        return res.count if res.count else 0
+        count = res.count if res.count else 0
+        APPROVALS_CACHE[company_query] = count
+        return count
     except Exception as e:
         return 0
 
@@ -262,32 +265,35 @@ def run_scraper_cycle():
     tech_giants = ["stripe", "airbnb", "plaid", "openai", "uber", "lyft", "pinterest", "robinhood", "netflix", "meta", "google", "amazon", "microsoft"]
     all_tokens = list(set(sponsor_tokens + tech_giants + list(discovered_tokens)))
     
-    print(f"  Beginning ATS scan for {len(all_tokens)} unique boards...")
+    print(f"  Beginning ATS scan for {len(all_tokens)} unique boards with concurrency...")
 
     all_jobs = []
-    for idx, t in enumerate(all_tokens):
-        if idx > 0 and idx % 50 == 0:
-            print(f"  Progress: Scanned {idx}/{len(all_tokens)} companies... Matches collected: {len(all_jobs)}")
-            
+    
+    def fetch_for_token(t):
+        jobs = []
         gh_jobs = get_greenhouse_jobs(t)
-        for j in gh_jobs:
-            for q_obj in user_queries:
-                if q_obj["search_query"].lower() in j["job_title"].lower():
-                    target_state = q_obj.get("target_state")
-                    if not target_state or f", {target_state}" in j["location"].upper() or f" {target_state} " in j["location"].upper():
-                        all_jobs.append(j)
-                        break
-                        
         lv_jobs = get_lever_jobs(t)
-        for j in lv_jobs:
+        
+        for j in gh_jobs + lv_jobs:
             for q_obj in user_queries:
                 if q_obj["search_query"].lower() in j["job_title"].lower():
                     target_state = q_obj.get("target_state")
                     if not target_state or f", {target_state}" in j["location"].upper() or f" {target_state} " in j["location"].upper():
-                        all_jobs.append(j)
+                        jobs.append(j)
                         break
-                        
-        time.sleep(0.05) # Small rate limit prevention
+        return jobs
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=20) as executor:
+        future_to_token = {executor.submit(fetch_for_token, t): t for t in all_tokens}
+        for idx, future in enumerate(concurrent.futures.as_completed(future_to_token)):
+            if idx > 0 and idx % 100 == 0:
+                print(f"  Progress: Scanned {idx}/{len(all_tokens)} companies... Matches collected: {len(all_jobs)}")
+            try:
+                jobs = future.result()
+                if jobs:
+                    all_jobs.extend(jobs)
+            except Exception as e:
+                pass
 
     print(f"Found {len(all_jobs)} total candidates matching user queries.")
 
@@ -298,15 +304,20 @@ def run_scraper_cycle():
     print("\nPhase 2: Save New Jobs")
     upserted_count = 0
     
-    for job in all_jobs:
-        approvals = get_company_approvals(job["company_name"])
-        job["sponsorship_match_score"] = calculate_sponsorship_score(approvals)
-        job["is_everify_confirmed"] = False
-        
-        if supabase:
+    if all_jobs and supabase:
+        jobs_to_upsert = []
+        for job in all_jobs:
+            approvals = get_company_approvals(job["company_name"])
+            job["sponsorship_match_score"] = calculate_sponsorship_score(approvals)
+            job["is_everify_confirmed"] = False
+            jobs_to_upsert.append(job)
+            
+        for i in range(0, len(jobs_to_upsert), 50):
+            chunk = jobs_to_upsert[i:i+50]
             try:
-                res = supabase.table("realtime_job_leads").upsert(job, on_conflict="apply_url").execute()
-                if res.data: upserted_count += 1
+                res = supabase.table("realtime_job_leads").upsert(chunk, on_conflict="apply_url").execute()
+                if res.data:
+                    upserted_count += len(res.data)
             except Exception as e:
                 pass
                 
